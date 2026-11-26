@@ -16,6 +16,10 @@ export function motionsitesSkillDir() {
   return path.join(skillsRoot(), "motionsites-web-builder");
 }
 
+export function indiaGuardrailsDir() {
+  return path.join(skillsRoot(), "india-landing-guardrails");
+}
+
 function readIfExists(filePath: string, maxChars = 24_000) {
   try {
     const text = fs.readFileSync(filePath, "utf8");
@@ -68,9 +72,48 @@ export function motionsitesAgentBrief(): string {
     .join("\n\n");
 }
 
+/**
+ * India CRO / SEO-AEO / FAQ guardrails — REFERENCE ONLY.
+ * Agents should consult DIGEST + selective GUARDRAIL sections; not enforce every rule.
+ */
+export function indiaGuardrailsBrief(): string {
+  const dir = indiaGuardrailsDir();
+  const forgeGuide = readIfExists(path.join(dir, "FORGE.md"), 4_000);
+  const digest = readIfExists(path.join(dir, "DIGEST.md"), 10_000);
+
+  if (!forgeGuide && !digest) {
+    return [
+      "India landing guardrails pack is missing on this server.",
+      `Expected directory: ${dir}`,
+    ].join("\n");
+  }
+
+  return [
+    "## India landing / CRO / SEO-AEO / FAQ guardrails (REFERENCE — do not rigidly enforce)",
+    `Guardrails directory: ${dir}`,
+    "Use when writing bulk landing pages, India-market sites, service pages, FAQs, or SEO/AEO copy.",
+    "Read FORGE.md + DIGEST.md first. Open GUARDRAIL.md only for relevant sections (page type, vertical, FAQ, spam safety).",
+    "Adapt to the brand brief and design. Prefer useful conversion + information gain over keyword stuffing or thin scaled pages.",
+    "Never fabricate proof, rankings, or AI-citation guarantees.",
+    "",
+    forgeGuide ? `### FORGE.md\n${forgeGuide}` : "",
+    digest ? `### DIGEST.md (partial)\n${digest}` : "",
+    `Full document: ${path.join(dir, "GUARDRAIL.md")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 /** Detect if the user message is about building/animating a site. */
 export function looksLikeWebBuildRequest(text: string) {
-  return /\b(website|web\s*site|landing\s*page|hero|homepage|home\s*page|portfolio|animate|animation|gsap|scroll|redesign|ui|frontend|web\s*page|motionsites|cinematic)\b/i.test(
+  return /\b(website|web\s*site|landing\s*page|hero|homepage|home\s*page|portfolio|animate|animation|gsap|scroll|redesign|ui|frontend|web\s*page|motionsites|cinematic|bulk\s*landing|seo|aeo|faq|cro)\b/i.test(
+    text,
+  );
+}
+
+/** Detect India-market / content-governance style requests. */
+export function looksLikeContentGuardrailRequest(text: string) {
+  return /\b(landing\s*page|bulk|seo|aeo|geo|faq|cro|india|vertical|service\s*page|copy|content|tone\.?md|design\.?md)\b/i.test(
     text,
   );
 }

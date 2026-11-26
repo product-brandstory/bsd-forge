@@ -39,6 +39,9 @@ yarn-error.log*
 /data/*
 !/data/.gitkeep
 
+# Local copies of large guardrail docs (canonical copy lives under skills/)
+/INDIA_MULTI_VERTICAL_WEBSITE_CRO_PAGETYPE_TONEMD_SEO_AEO_GEO_FAQ_GUARDRAIL_V2*.md
+
 
 # vercel
 .vercel

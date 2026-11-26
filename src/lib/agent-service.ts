@@ -20,6 +20,9 @@ import type {
 } from "@/lib/types";
 import { appendMessages, updateProject } from "@/lib/project-store";
 import {
+  indiaGuardrailsBrief,
+  indiaGuardrailsDir,
+  looksLikeContentGuardrailRequest,
   looksLikeWebBuildRequest,
   motionsitesAgentBrief,
   motionsitesSkillDir,
@@ -253,9 +256,17 @@ async function runLiveAgent(
     "- User-facing reply: short summary + clickable absolute file:// links to open HTML pages. No command blocks for the user.",
   ].join("\n");
 
+  const desc = project.description || "";
   const wantsWebBuild =
-    !isFollowUp || looksLikeWebBuildRequest(prompt) || looksLikeWebBuildRequest(project.description || "");
+    !isFollowUp ||
+    looksLikeWebBuildRequest(prompt) ||
+    looksLikeWebBuildRequest(desc);
+  const wantsContentGuardrails =
+    wantsWebBuild ||
+    looksLikeContentGuardrailRequest(prompt) ||
+    looksLikeContentGuardrailRequest(desc);
   const motionsitesBrief = wantsWebBuild ? motionsitesAgentBrief() : "";
+  const indiaBrief = wantsContentGuardrails ? indiaGuardrailsBrief() : "";
 
   const systemHint = [
     `You are the dedicated coding agent for the Forge project "${project.name}".`,
@@ -265,10 +276,12 @@ async function runLiveAgent(
     "When sharing local HTML/files, ALWAYS give absolute file:// links (including index.html / about.html etc.).",
     `Workspace: ${project.workspacePath}`,
     `MotionSites skill path: ${motionsitesSkillDir()}`,
+    `India content guardrails path: ${indiaGuardrailsDir()} (reference only — adapt, do not rigidly enforce)`,
     terminalRules,
     studioroomHint,
     "Be fast and interactive like Cursor — change files, then reply briefly.",
     motionsitesBrief,
+    indiaBrief,
   ]
     .filter(Boolean)
     .join("\n");
@@ -284,6 +297,12 @@ async function runLiveAgent(
     emit({
       type: "terminal",
       line: `▶ MotionSites web-builder skill loaded (${motionsitesSkillDir()})`,
+    });
+  }
+  if (wantsContentGuardrails) {
+    emit({
+      type: "terminal",
+      line: `▶ India landing guardrails available as reference (${indiaGuardrailsDir()})`,
     });
   }
   if (images.length) {
@@ -307,6 +326,9 @@ async function runLiveAgent(
         motionsitesBrief
           ? `Use MotionSites skill at ${motionsitesSkillDir()} for web/animation work.\n${motionsitesBrief}`
           : `For website/animation work, read ${motionsitesSkillDir()}/SKILL.md and FORGE.md.`,
+        indiaBrief
+          ? `India landing/CRO/SEO guardrails at ${indiaGuardrailsDir()} — refer for bulk landing copy; do not rigidly enforce.\n${indiaBrief}`
+          : `For bulk India landings / SEO-FAQ copy, optionally read ${indiaGuardrailsDir()}/DIGEST.md.`,
         `User request:\n${prompt}`,
       ].join("\n\n")
     : `${systemHint}\n${modeHint}\n\nUser request:\n${prompt}`;

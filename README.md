@@ -122,11 +122,13 @@ Browser (team link)
 - Local folders default: `~/Desktop/Forge/<name>/`
 - Hosted folders default: `data/forge-projects/<name>/`
 
-## Skills (MotionSites)
+## Skills
 
-Forge bundles [Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) under `skills/motionsites-web-builder/`.
+### MotionSites (visual craft)
+[Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) lives under `skills/motionsites-web-builder/` for cinematic websites, heroes, and animation.
 
-When users ask to build, redesign, or animate a website/hero, the project agent is briefed with that skill (examples, techniques, media shelf) plus Forge rules in `FORGE.md`.
+### India landing guardrails (content reference)
+`skills/india-landing-guardrails/` holds India-first CRO / page-type / SEO-AEO-GEO / FAQ guidance for bulk landings. Agents **refer** to it; they do not rigidly enforce every rule.
 
 ```bash
 # optional override
