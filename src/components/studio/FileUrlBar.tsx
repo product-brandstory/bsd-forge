@@ -79,7 +79,7 @@ export function FileUrlBar({
   async function copy() {
     if (!selected) return;
     const value = hosted
-      ? siteHref(projectId, selected.path)
+      ? absoluteSiteHref(projectId, selected.path)
       : selected.fileUrl || selected.path;
     try {
       await navigator.clipboard.writeText(value);
@@ -97,7 +97,7 @@ export function FileUrlBar({
     try {
       if (hosted) {
         window.open(
-          siteHref(projectId, selected.path),
+          absoluteSiteHref(projectId, selected.path),
           "_blank",
           "noopener,noreferrer",
         );
@@ -189,4 +189,11 @@ function siteHref(projectId: string, relativePath: string) {
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/")}`;
+}
+
+/** Full URL so Copy/paste never becomes file:///api/... */
+function absoluteSiteHref(projectId: string, relativePath: string) {
+  const path = siteHref(projectId, relativePath);
+  if (typeof window === "undefined") return path;
+  return `${window.location.origin}${path}`;
 }
