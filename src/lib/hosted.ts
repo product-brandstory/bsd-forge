@@ -38,8 +38,3 @@ export function sessionSecret() {
     "forge-dev-insecure-secret"
   );
 }
-
-/** Default projects root on a server when Desktop path is not set. */
-export function defaultHostedProjectsDir(cwd = process.cwd()) {
-  return `${cwd}/data/forge-projects`;
-}

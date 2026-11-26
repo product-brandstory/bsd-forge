@@ -1,11 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defaultHostedProjectsDir, isHosted } from "@/lib/hosted";
+import { isHosted } from "@/lib/hosted";
 
 const DATA_ROOT = process.env.FORGE_DATA_DIR
   ? path.resolve(process.env.FORGE_DATA_DIR)
   : path.join(process.cwd(), "data");
+
+/** Default projects root on a server when Desktop path is not set. (Node only) */
+export function defaultHostedProjectsDir(cwd = process.cwd()) {
+  return path.join(cwd, "data", "forge-projects");
+}
 
 /**
  * Project folders root.
