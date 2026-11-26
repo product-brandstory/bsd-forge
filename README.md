@@ -122,6 +122,17 @@ Browser (team link)
 - Local folders default: `~/Desktop/Forge/<name>/`
 - Hosted folders default: `data/forge-projects/<name>/`
 
+## Skills (MotionSites)
+
+Forge bundles [Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) under `skills/motionsites-web-builder/`.
+
+When users ask to build, redesign, or animate a website/hero, the project agent is briefed with that skill (examples, techniques, media shelf) plus Forge rules in `FORGE.md`.
+
+```bash
+# optional override
+FORGE_SKILLS_DIR=/app/skills
+```
+
 ## Scripts
 
 - `npm run dev` — development  

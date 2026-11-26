@@ -3,7 +3,11 @@ node_modules
 .git
 .env.local
 data
-*.md
-!README.md
 .DS_Store
 agent-transcripts
+docs
+*.md
+!README.md
+!skills/**/*.md
+!AGENTS.md
+!progress.md

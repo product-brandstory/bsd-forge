@@ -19,6 +19,11 @@ import type {
   StreamEvent,
 } from "@/lib/types";
 import { appendMessages, updateProject } from "@/lib/project-store";
+import {
+  looksLikeWebBuildRequest,
+  motionsitesAgentBrief,
+  motionsitesSkillDir,
+} from "@/lib/skills";
 import { studioroomConfigured } from "@/lib/studioroom";
 
 function hasApiKey() {
@@ -248,6 +253,10 @@ async function runLiveAgent(
     "- User-facing reply: short summary + clickable absolute file:// links to open HTML pages. No command blocks for the user.",
   ].join("\n");
 
+  const wantsWebBuild =
+    !isFollowUp || looksLikeWebBuildRequest(prompt) || looksLikeWebBuildRequest(project.description || "");
+  const motionsitesBrief = wantsWebBuild ? motionsitesAgentBrief() : "";
+
   const systemHint = [
     `You are the dedicated coding agent for the Forge project "${project.name}".`,
     project.description ? `Project brief: ${project.description}` : "",
@@ -255,9 +264,11 @@ async function runLiveAgent(
     "Prefer static HTML/CSS/JS that opens via file:// without requiring the user to start a server.",
     "When sharing local HTML/files, ALWAYS give absolute file:// links (including index.html / about.html etc.).",
     `Workspace: ${project.workspacePath}`,
+    `MotionSites skill path: ${motionsitesSkillDir()}`,
     terminalRules,
     studioroomHint,
     "Be fast and interactive like Cursor — change files, then reply briefly.",
+    motionsitesBrief,
   ]
     .filter(Boolean)
     .join("\n");
@@ -269,6 +280,12 @@ async function runLiveAgent(
       ? `▶ Follow-up on warm agent (${project.workspacePath})`
       : `▶ Agent ready in ${project.workspacePath}`,
   });
+  if (wantsWebBuild) {
+    emit({
+      type: "terminal",
+      line: `▶ MotionSites web-builder skill loaded (${motionsitesSkillDir()})`,
+    });
+  }
   if (images.length) {
     emit({
       type: "terminal",
@@ -282,9 +299,16 @@ async function runLiveAgent(
     line: `▶ Mode ${chatMode}${modelId ? ` · model ${modelId}` : ""}`,
   });
 
-  // Always remind: agent owns the terminal. First turn gets full briefing.
+  // Always remind: agent owns the terminal. First turn gets full briefing + skills.
   const userText = isFollowUp
-    ? `${terminalRules}\n${modeHint}\n\nUser request:\n${prompt}`
+    ? [
+        terminalRules,
+        modeHint,
+        motionsitesBrief
+          ? `Use MotionSites skill at ${motionsitesSkillDir()} for web/animation work.\n${motionsitesBrief}`
+          : `For website/animation work, read ${motionsitesSkillDir()}/SKILL.md and FORGE.md.`,
+        `User request:\n${prompt}`,
+      ].join("\n\n")
     : `${systemHint}\n${modeHint}\n\nUser request:\n${prompt}`;
 
   let run;
