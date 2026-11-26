@@ -17,7 +17,33 @@ export async function GET() {
   }
 
   try {
-    const result = await studioroomFetch({ path: studioroomUsagePath() });
+    const path = studioroomUsagePath();
+    if (/mcp/i.test(path)) {
+      const { ok, status, json, text } = await studioroomFetch({
+        path,
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          id: Date.now(),
+          method: "tools/call",
+          params: { name: "get_usage", arguments: { days: 14 } },
+        },
+      });
+      if (!ok) {
+        return NextResponse.json(
+          {
+            error: "Studioroom usage request failed",
+            status,
+            detail: json ?? text.slice(0, 240),
+            hint: "Ensure STUDIOROOM_API_KEY is a valid Studioroom.ai API/MCP token",
+          },
+          { status: 502 },
+        );
+      }
+      return NextResponse.json({ ok: true, usage: json, transport: "mcp" });
+    }
+
+    const result = await studioroomFetch({ path });
     if (!result.ok) {
       return NextResponse.json(
         {

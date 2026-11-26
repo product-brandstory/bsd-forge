@@ -1,9 +1,12 @@
 /**
  * Studioroom credentials + HTTP helpers (same pattern as CURSOR_API_KEY).
  *
- * Set in `.env.local`:
+ * Studioroom.ai exposes generation via MCP at /api/mcp (not a REST /images/generate).
+ *
+ * Set in `.env` / `.env.local`:
  *   STUDIOROOM_API_KEY=...
  *   STUDIOROOM_API_BASE=https://app.studioroom.ai   (optional)
+ *   STUDIOROOM_GENERATE_PATH=/api/mcp               (default)
  */
 
 export function studioroomApiKey() {
@@ -26,42 +29,50 @@ export function studioroomApiBase() {
 }
 
 export function studioroomGeneratePath() {
-  return (
-    process.env.STUDIOROOM_GENERATE_PATH?.trim() || "/api/v1/images/generate"
-  );
+  return process.env.STUDIOROOM_GENERATE_PATH?.trim() || "/api/mcp";
 }
 
 export function studioroomUsagePath() {
-  return process.env.STUDIOROOM_USAGE_PATH?.trim() || "/api/v1/usage";
+  return process.env.STUDIOROOM_USAGE_PATH?.trim() || "/api/mcp";
+}
+
+function resolveUrl(path: string) {
+  if (path.startsWith("http")) return path;
+  return `${studioroomApiBase()}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function usesMcp(path = studioroomGeneratePath()) {
+  return /\/mcp\/?$/i.test(path) || path.toLowerCase() === "mcp";
 }
 
 type StudioroomFetchOptions = {
   method?: string;
   body?: unknown;
   path: string;
+  headers?: Record<string, string>;
 };
 
 export async function studioroomFetch({
   path,
   method = "GET",
   body,
+  headers = {},
 }: StudioroomFetchOptions) {
   const key = studioroomApiKey();
   if (!key) {
     throw new Error("STUDIOROOM_API_KEY is not set");
   }
 
-  const url = path.startsWith("http")
-    ? path
-    : `${studioroomApiBase()}${path.startsWith("/") ? path : `/${path}`}`;
+  const url = resolveUrl(path);
 
   const res = await fetch(url, {
     method,
     headers: {
       Authorization: `Bearer ${key}`,
       "X-API-Key": key,
-      Accept: "application/json",
+      Accept: "application/json, text/event-stream",
       ...(body != null ? { "Content-Type": "application/json" } : {}),
+      ...headers,
     },
     body: body != null ? JSON.stringify(body) : undefined,
     cache: "no-store",
@@ -72,23 +83,149 @@ export async function studioroomFetch({
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
-    json = { raw: text };
+    json = parseSseJson(text) ?? { raw: text };
   }
 
-  return { ok: res.ok, status: res.status, json, text };
+  return { ok: res.ok, status: res.status, json, text, headers: res.headers };
+}
+
+/** Parse first JSON-RPC payload from MCP streamable-HTTP SSE. */
+function parseSseJson(text: string): unknown | null {
+  const blocks = text.split(/\n\n+/);
+  for (const block of blocks) {
+    const dataLines = block
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim());
+    if (!dataLines.length) continue;
+    const payload = dataLines.join("\n");
+    if (!payload || payload === "[DONE]") continue;
+    try {
+      return JSON.parse(payload);
+    } catch {
+      // continue
+    }
+  }
+  // Some gateways return concatenated JSON objects
+  const match = text.match(/\{[\s\S]*\}/);
+  if (match) {
+    try {
+      return JSON.parse(match[0]);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function mcpRpc(
+  method: string,
+  params: Record<string, unknown>,
+  sessionId?: string | null,
+) {
+  const { ok, status, json, text, headers } = await studioroomFetch({
+    path: studioroomGeneratePath(),
+    method: "POST",
+    headers: sessionId ? { "Mcp-Session-Id": sessionId } : {},
+    body: {
+      jsonrpc: "2.0",
+      id: Date.now(),
+      method,
+      params,
+    },
+  });
+
+  const nextSession =
+    headers.get("mcp-session-id") ||
+    headers.get("Mcp-Session-Id") ||
+    sessionId ||
+    null;
+
+  if (!ok) {
+    const message =
+      (json as { error?: string; error_description?: string; message?: string } | null)
+        ?.error_description ||
+      (json as { error?: string } | null)?.error ||
+      (json as { message?: string } | null)?.message ||
+      text.slice(0, 240) ||
+      `Studioroom MCP failed (${status})`;
+    throw new Error(String(message));
+  }
+
+  const rpc = json as {
+    result?: unknown;
+    error?: { message?: string; code?: number };
+  } | null;
+
+  if (rpc?.error) {
+    throw new Error(rpc.error.message || `MCP error ${rpc.error.code ?? ""}`);
+  }
+
+  return { result: rpc?.result, sessionId: nextSession, raw: json };
 }
 
 /**
- * Ask Studioroom to generate an image. Response shape varies by API version;
- * we normalize common fields: image_url / url / images[0].url / data.url
+ * Generate via Studioroom MCP tool `run_image_pack`.
  */
-export async function generateStudioroomImage(prompt: string) {
+async function generateViaMcp(prompt: string) {
+  let sessionId: string | null = null;
+
+  try {
+    const init = await mcpRpc("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "forge", version: "1.0.0" },
+    });
+    sessionId = init.sessionId;
+
+    // Best-effort initialized notification (ignore failures)
+    try {
+      await studioroomFetch({
+        path: studioroomGeneratePath(),
+        method: "POST",
+        headers: sessionId ? { "Mcp-Session-Id": sessionId } : {},
+        body: {
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+          params: {},
+        },
+      });
+    } catch {
+      // ignore
+    }
+  } catch {
+    // Some deployments allow tools/call without a prior session
+    sessionId = null;
+  }
+
+  const { result, raw } = await mcpRpc(
+    "tools/call",
+    {
+      name: "run_image_pack",
+      arguments: { prompt },
+    },
+    sessionId,
+  );
+
+  const url = extractImageUrl(result) || extractImageUrl(raw);
+  if (!url) {
+    throw new Error(
+      "Studioroom MCP returned no image URL. Check API key permissions and credits.",
+    );
+  }
+
+  return { url, raw: result ?? raw };
+}
+
+/**
+ * Legacy REST generate (only if STUDIOROOM_GENERATE_PATH is not /api/mcp).
+ */
+async function generateViaRest(prompt: string) {
   const { ok, status, json, text } = await studioroomFetch({
     path: studioroomGeneratePath(),
     method: "POST",
     body: {
       prompt,
-      // common aliases some APIs accept
       brief: prompt,
       product_name: "Forge",
     },
@@ -113,45 +250,113 @@ export async function generateStudioroomImage(prompt: string) {
   return { url, raw: json };
 }
 
+/**
+ * Ask Studioroom to generate an image.
+ * Default: MCP `/api/mcp` → tool `run_image_pack`.
+ */
+export async function generateStudioroomImage(prompt: string) {
+  if (usesMcp()) {
+    return generateViaMcp(prompt);
+  }
+  return generateViaRest(prompt);
+}
+
 function extractImageUrl(json: unknown): string | null {
   if (!json || typeof json !== "object") return null;
   const obj = json as Record<string, unknown>;
 
-  for (const key of ["image_url", "url", "src", "download_url"]) {
-    if (typeof obj[key] === "string" && obj[key]) return obj[key] as string;
+  // MCP tools/call result shape: { content: [{ type, text }], structuredContent? }
+  const structured = obj.structuredContent;
+  if (structured && typeof structured === "object") {
+    const fromStructured = extractImageUrl(structured);
+    if (fromStructured) return fromStructured;
+  }
+
+  const content = obj.content;
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      if (!item || typeof item !== "object") continue;
+      const block = item as Record<string, unknown>;
+      if (typeof block.text === "string") {
+        const fromText = extractUrlFromText(block.text);
+        if (fromText) return fromText;
+      }
+      if (block.type === "image" && typeof block.data === "string") {
+        // base64 image — not a URL; skip
+      }
+      if (typeof block.url === "string" && block.url) return block.url;
+    }
+  }
+
+  for (const key of ["image_url", "url", "src", "download_url", "open_in_app"]) {
+    if (typeof obj[key] === "string" && /^https?:\/\//.test(obj[key] as string)) {
+      return obj[key] as string;
+    }
   }
 
   const data = obj.data;
   if (data && typeof data === "object") {
-    const d = data as Record<string, unknown>;
-    for (const key of ["image_url", "url", "src"]) {
-      if (typeof d[key] === "string" && d[key]) return d[key] as string;
-    }
+    const nested = extractImageUrl(data);
+    if (nested) return nested;
   }
 
   const images = obj.images;
   if (Array.isArray(images) && images[0]) {
     const first = images[0];
-    if (typeof first === "string") return first;
+    if (typeof first === "string" && /^https?:\/\//.test(first)) return first;
     if (first && typeof first === "object") {
-      const f = first as Record<string, unknown>;
-      for (const key of ["image_url", "url", "src"]) {
-        if (typeof f[key] === "string" && f[key]) return f[key] as string;
-      }
+      const nested = extractImageUrl(first);
+      if (nested) return nested;
     }
   }
 
-  const linkLines = obj.link_lines;
-  if (Array.isArray(linkLines) && typeof linkLines[0] === "string") {
-    const match = (linkLines[0] as string).match(/\((https?:\/\/[^)]+)\)/);
-    if (match?.[1]) return match[1];
+  for (const key of ["link_line", "link_lines"]) {
+    const val = obj[key];
+    if (typeof val === "string") {
+      const u = extractUrlFromText(val);
+      if (u) return u;
+    }
+    if (Array.isArray(val)) {
+      for (const line of val) {
+        if (typeof line === "string") {
+          const u = extractUrlFromText(line);
+          if (u) return u;
+        }
+      }
+    }
   }
 
   return null;
 }
 
+function extractUrlFromText(text: string): string | null {
+  // Prefer media download links over canvas open links
+  const media =
+    text.match(/\((https?:\/\/[^)\s]*\/api\/mcp\/media\/[^)\s]*)\)/i) ||
+    text.match(/(https?:\/\/[^\s)"']+\/api\/mcp\/media\/[^\s)"']+)/i);
+  if (media?.[1]) return media[1];
+
+  const md = text.match(/\((https?:\/\/[^)\s]+)\)/);
+  if (md?.[1] && !/canvas\?/i.test(md[1])) return md[1];
+
+  const any = text.match(/(https?:\/\/[^\s)"']+\.(?:png|jpe?g|webp|gif)(?:\?[^\s)"']*)?)/i);
+  if (any?.[1]) return any[1];
+
+  const fallback = text.match(/(https?:\/\/[^\s)"']+)/);
+  return fallback?.[1] ?? null;
+}
+
 export async function downloadToBuffer(url: string) {
-  const res = await fetch(url, { cache: "no-store" });
+  const key = studioroomApiKey();
+  const res = await fetch(url, {
+    cache: "no-store",
+    headers: key
+      ? {
+          Authorization: `Bearer ${key}`,
+          "X-API-Key": key,
+        }
+      : undefined,
+  });
   if (!res.ok) {
     throw new Error(`Could not download image (${res.status})`);
   }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   studioroomApiBase,
   studioroomConfigured,
+  studioroomGeneratePath,
   studioroomMode,
 } from "@/lib/studioroom";
 
@@ -14,5 +15,11 @@ export async function GET() {
     configured: studioroomConfigured(),
     mode: studioroomMode(),
     apiBase: studioroomConfigured() ? studioroomApiBase() : null,
+    generatePath: studioroomConfigured() ? studioroomGeneratePath() : null,
+    transport: studioroomConfigured()
+      ? /mcp/i.test(studioroomGeneratePath())
+        ? "mcp"
+        : "rest"
+      : null,
   });
 }
