@@ -1,36 +1,143 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Forge
 
-## Getting Started
+Web studio that works like Cursor chat: each project gets its own agent and a private workspace on disk.
 
-First, run the development server:
+## What you get
+
+1. **Landing** — brand-first intro  
+2. **Studio** — projects · chat · files · terminal · preview  
+3. **Per-project agent** — Cursor SDK local runtime (or demo mode without a key)  
+4. **Hosted team mode** — deploy once, share a link + password with your team  
+
+## Quick start (local)
 
 ```bash
+npm install
+cp .env.example .env.local
+# optional: paste CURSOR_API_KEY for live agents
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) → **Open studio**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Demo vs live
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Mode | When | Behavior |
+|------|------|----------|
+| **Demo** | No `CURSOR_API_KEY` | Simulated agent writes starter files |
+| **Live** | Key set | Real `@cursor/sdk` agent on the project folder |
 
-## Learn More
+### Studioroom API key
 
-To learn more about Next.js, take a look at the following resources:
+Same pattern as Cursor — add to `.env.local`:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```env
+STUDIOROOM_API_KEY=your_studioroom_key
+# optional:
+# STUDIOROOM_API_BASE=https://app.studioroom.ai
+# STUDIOROOM_GENERATE_PATH=/api/v1/images/generate
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Then restart `npm run dev`. Health shows `studioroomMode: "live"` and the studio header shows **STUDIO ROOM**.
 
-## Deploy on Vercel
+Agents can generate into a project via:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+`POST /api/projects/:id/studioroom/generate` `{ "prompt": "hero image …" }`  
+→ saves under `studioroom/images/` in that project.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deploy for your team (live link)
+
+Goal: you run Forge on **one server**; teammates open the URL, enter the shared password, and get the same studio (chat, files, preview).
+
+### 1. Configure env
+
+```bash
+cp .env.example .env.local
+```
+
+Set at least:
+
+```env
+CURSOR_API_KEY=your_key
+FORGE_HOSTED=1
+FORGE_ACCESS_PASSWORD=a-strong-team-password
+FORGE_SESSION_SECRET=a-long-random-string
+FORGE_PROJECTS_DIR=/data/forge-projects   # or any server path
+FORGE_DATA_DIR=/data
+```
+
+### 2. Docker (recommended)
+
+```bash
+# export CURSOR_API_KEY / FORGE_ACCESS_PASSWORD / FORGE_SESSION_SECRET
+docker compose up -d --build
+```
+
+Open `http://YOUR_SERVER:3000/studio` → login → work.
+
+### 3. Bare Node on a VPS
+
+```bash
+npm ci
+npm run build
+FORGE_HOSTED=1 \
+FORGE_ACCESS_PASSWORD=... \
+FORGE_SESSION_SECRET=... \
+CURSOR_API_KEY=... \
+FORGE_PROJECTS_DIR=/var/forge/projects \
+FORGE_DATA_DIR=/var/forge/data \
+npm run start
+```
+
+Put Nginx/Caddy in front with HTTPS if the box is on the public internet.
+
+### What teammates get
+
+| Feature | Hosted behavior |
+|---------|-----------------|
+| Chat + agent | Runs on the **server** (your Cursor key) |
+| Project files | Stored under `FORGE_PROJECTS_DIR` on the server |
+| Preview | Web preview + optional proxied dev server |
+| Open / Copy | Web links (not `file://` on their laptop) |
+
+### Important limits
+
+- Shared password is **team access**, not per-user accounts yet.
+- Everyone shares the same server disk and agent capacity.
+- Live agents require a host that can run `@cursor/sdk` local runtime.
+- Don’t expose without `FORGE_ACCESS_PASSWORD` (or put it behind VPN/SSO).
+
+## Architecture
+
+```
+Browser (team link)
+  → password gate (optional)
+  → POST /api/projects/:id/chat (SSE)
+    → agent-service on the server
+      → files in FORGE_PROJECTS_DIR/<name>
+  → Preview: /api/projects/:id/site/… or preview/proxy/
+```
+
+- Project index: `data/projects.json` (or `FORGE_DATA_DIR`)
+- Local folders default: `~/Desktop/Forge/<name>/`
+- Hosted folders default: `data/forge-projects/<name>/`
+
+## Scripts
+
+- `npm run dev` — development  
+- `npm run build` / `npm run start` — production  
+- `GET /api/health` — ok, agentMode, hosted, authRequired  
+
+## Docs
+
+- `AGENTS.md` — conventions  
+- `docs/decisions/` — ADRs  
+- `docs/agents/` — role guides  
+- `progress.md` — status  
+
+## Phase roadmap
+
+1. **Now** — local MVP + hosted team mode (password + server disk + remote preview)  
+2. Per-user auth / org isolation  
+3. Cloud Cursor runtime option  
+4. Multi-role agents per project  

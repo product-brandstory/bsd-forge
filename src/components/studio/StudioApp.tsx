@@ -1,0 +1,859 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChatPanel,
+  type ChatSendOptions,
+  type PendingAttachment,
+} from "@/components/studio/ChatPanel";
+import { CreateProjectModal } from "@/components/studio/CreateProjectModal";
+import {
+  WorkspacePanel,
+  type WorkspaceTab,
+} from "@/components/studio/WorkspacePanel";
+import type { FileNode, Project, StreamEvent } from "@/lib/types";
+
+type ToolEvent = { id: string; name: string; detail?: string };
+
+export function StudioApp() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [agentMode, setAgentMode] = useState<"live" | "demo">("demo");
+  const [studioroomMode, setStudioroomMode] = useState<"live" | "off">("off");
+  const [hosted, setHosted] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  /** Projects with an in-flight chat — each is independent. */
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [streamingText, setStreamingText] = useState("");
+  const [toolEvents, setToolEvents] = useState<ToolEvent[]>([]);
+  const [status, setStatus] = useState<string | null>(null);
+  const [activityLines, setActivityLines] = useState<string[]>([]);
+  const [tree, setTree] = useState<FileNode[]>([]);
+  const [workspaceFileUrl, setWorkspaceFileUrl] = useState<string | null>(null);
+  const [indexFileUrl, setIndexFileUrl] = useState<string | null>(null);
+  const [homepagePath, setHomepagePath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedFileUrl, setSelectedFileUrl] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState<string | null>(null);
+  const [dockTab, setDockTab] = useState<WorkspaceTab | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** One AbortController per project so chatting in B never kills A's stream. */
+  const abortByProjectRef = useRef(new Map<string, AbortController>());
+  const selectedIdRef = useRef<string | null>(null);
+  const streamCacheRef = useRef(
+    new Map<
+      string,
+      {
+        text: string;
+        tools: ToolEvent[];
+        status: string | null;
+        activity: string[];
+        error: string | null;
+      }
+    >(),
+  );
+
+  const selected = useMemo(
+    () => projects.find((p) => p.id === selectedId) ?? null,
+    [projects, selectedId],
+  );
+  const busy = Boolean(selectedId && busyIds.has(selectedId));
+
+  selectedIdRef.current = selectedId;
+
+  function markBusy(projectId: string, on: boolean) {
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(projectId);
+      else next.delete(projectId);
+      return next;
+    });
+  }
+
+  const refreshProjects = useCallback(async () => {
+    const res = await fetch("/api/projects");
+    if (!res.ok) throw new Error("Could not load projects");
+    const data = (await res.json()) as { projects: Project[] };
+    setProjects(data.projects);
+    return data.projects;
+  }, []);
+
+  const refreshFiles = useCallback(async (projectId: string) => {
+    const res = await fetch(`/api/projects/${projectId}/files`);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      tree: FileNode[];
+      workspaceFileUrl?: string;
+      indexFileUrl?: string | null;
+      homepagePath?: string | null;
+    };
+    setTree(data.tree);
+    setWorkspaceFileUrl(data.workspaceFileUrl ?? null);
+    setIndexFileUrl(data.indexFileUrl ?? null);
+    setHomepagePath(data.homepagePath ?? null);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [healthRes, list] = await Promise.all([
+          fetch("/api/health"),
+          refreshProjects(),
+        ]);
+        if (cancelled) return;
+        if (healthRes.ok) {
+          const health = (await healthRes.json()) as {
+            agentMode?: "live" | "demo";
+            studioroomMode?: "live" | "off";
+            hosted?: boolean;
+            authRequired?: boolean;
+          };
+          if (health.agentMode) setAgentMode(health.agentMode);
+          if (health.studioroomMode) setStudioroomMode(health.studioroomMode);
+          setHosted(Boolean(health.hosted));
+          setAuthRequired(Boolean(health.authRequired));
+        }
+        if (list.length) {
+          setSelectedId((current) => current ?? list[0].id);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load studio");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshProjects]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setTree([]);
+      setWorkspaceFileUrl(null);
+      setIndexFileUrl(null);
+      setHomepagePath(null);
+      setSelectedPath(null);
+      setSelectedFileUrl(null);
+      setFileContent(null);
+      setActivityLines([]);
+      setStreamingText("");
+      setToolEvents([]);
+      setStatus(null);
+      setError(null);
+      return;
+    }
+    setSelectedPath(null);
+    setSelectedFileUrl(null);
+    setFileContent(null);
+
+    const cached = streamCacheRef.current.get(selectedId);
+    if (cached) {
+      setStreamingText(cached.text);
+      setToolEvents(cached.tools);
+      setStatus(cached.status);
+      setActivityLines(cached.activity);
+      setError(cached.error);
+    } else {
+      setStreamingText("");
+      setToolEvents([]);
+      setStatus(null);
+      setError(null);
+      setActivityLines([`Workspace ready · project ${selectedId}`]);
+    }
+    void refreshFiles(selectedId);
+  }, [selectedId, refreshFiles]);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [busy]);
+
+  function cacheStream(
+    projectId: string,
+    patch: Partial<{
+      text: string;
+      tools: ToolEvent[];
+      status: string | null;
+      activity: string[];
+      error: string | null;
+    }>,
+  ) {
+    const prev = streamCacheRef.current.get(projectId) ?? {
+      text: "",
+      tools: [] as ToolEvent[],
+      status: null as string | null,
+      activity: [] as string[],
+      error: null as string | null,
+    };
+    const next = { ...prev, ...patch };
+    streamCacheRef.current.set(projectId, next);
+    if (selectedIdRef.current === projectId) {
+      if (patch.text !== undefined) setStreamingText(patch.text);
+      if (patch.tools !== undefined) setToolEvents(patch.tools);
+      if (patch.status !== undefined) setStatus(patch.status);
+      if (patch.activity !== undefined) setActivityLines(patch.activity);
+      if (patch.error !== undefined) setError(patch.error);
+    }
+  }
+
+  async function handleCancel() {
+    if (!selectedId) return;
+    const controller = abortByProjectRef.current.get(selectedId);
+    controller?.abort();
+    abortByProjectRef.current.delete(selectedId);
+    await fetch(`/api/projects/${selectedId}/cancel`, { method: "POST" }).catch(
+      () => null,
+    );
+    markBusy(selectedId, false);
+    const cached = streamCacheRef.current.get(selectedId);
+    const activity = [...(cached?.activity ?? activityLines), "── stopped by you ──"];
+    cacheStream(selectedId, {
+      status: null,
+      text: "",
+      tools: [],
+      activity,
+      error: null,
+    });
+  }
+
+  async function openFile(path: string) {
+    if (!selectedId) return;
+    setDockTab("files");
+    setSelectedPath(path);
+    const res = await fetch(
+      `/api/projects/${selectedId}/files?path=${encodeURIComponent(path)}`,
+    );
+    if (!res.ok) {
+      setFileContent("Could not read this file.");
+      setSelectedFileUrl(null);
+      return;
+    }
+    const data = (await res.json()) as { content: string; fileUrl?: string };
+    setFileContent(data.content);
+    setSelectedFileUrl(data.fileUrl ?? null);
+  }
+
+  async function handleCreate(input: { name: string; description: string }) {
+    setCreating(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error || "Create failed");
+      }
+      const data = (await res.json()) as { project: Project };
+      setProjects((prev) => [data.project, ...prev]);
+      setSelectedId(data.project.id);
+      setModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Create failed");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleDelete(project: Project) {
+    const ok = window.confirm(
+      `Delete "${project.name}" from Forge?\n\nChat history is removed. The Desktop folder is kept.`,
+    );
+    if (!ok) return;
+
+    if (selectedId === project.id) {
+      abortByProjectRef.current.get(project.id)?.abort();
+      abortByProjectRef.current.delete(project.id);
+      markBusy(project.id, false);
+      streamCacheRef.current.delete(project.id);
+      setStatus(null);
+      setStreamingText("");
+      setToolEvents([]);
+      setDockTab(null);
+      await fetch(`/api/projects/${project.id}/cancel`, { method: "POST" }).catch(
+        () => null,
+      );
+      await fetch(`/api/projects/${project.id}/preview`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+
+    try {
+      const res = await fetch(`/api/projects/${project.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error || "Delete failed");
+      }
+      const next = projects.filter((p) => p.id !== project.id);
+      setProjects(next);
+      if (selectedId === project.id) {
+        setSelectedId(next[0]?.id ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
+  async function handleSend(
+    message: string,
+    attachments: PendingAttachment[] = [],
+    options: ChatSendOptions = { mode: "agent", modelId: "composer-2.5" },
+  ) {
+    if (!selected) return;
+    if (!message.trim() && attachments.length === 0) return;
+
+    const projectId = selected.id;
+    const images = attachments.filter((a) => a.kind === "image");
+    const files = attachments.filter((a) => a.kind === "file");
+
+    // Only abort this project's prior request — never another project's agent.
+    abortByProjectRef.current.get(projectId)?.abort();
+    const controller = new AbortController();
+    abortByProjectRef.current.set(projectId, controller);
+
+    markBusy(projectId, true);
+
+    const attachNote = [
+      images.length
+        ? `${images.length} image${images.length === 1 ? "" : "s"}`
+        : null,
+      files.length
+        ? `${files.length} file${files.length === 1 ? "" : "s"}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+    const startActivity = [
+      ...(streamCacheRef.current.get(projectId)?.activity ??
+        (selectedIdRef.current === projectId ? activityLines : [])),
+      "",
+      `── ${new Date().toLocaleTimeString()} · you ──`,
+      message.slice(0, 200) ||
+        (attachments.length ? "(attachment message)" : ""),
+      ...(attachNote ? [`attached ${attachNote}`] : []),
+      `mode ${options.mode} · model ${options.modelId}`,
+    ];
+
+    cacheStream(projectId, {
+      text: "",
+      tools: [],
+      status: "sending…",
+      error: null,
+      activity: startActivity,
+    });
+
+    const optimistic: Project = {
+      ...selected,
+      messages: [
+        ...selected.messages,
+        {
+          id: `local-${Date.now()}`,
+          role: "user",
+          content:
+            message.trim() ||
+            (files.length
+              ? "Please review the attached file(s) and help with what I need."
+              : "Please look at the attached image(s) and help with what you see."),
+          createdAt: new Date().toISOString(),
+          images: images.map((image) => ({
+            id: image.id,
+            name: image.name,
+            mimeType: image.mimeType,
+            previewUrl: image.previewUrl,
+            width: image.width,
+            height: image.height,
+          })),
+          files: files.map((file) => ({
+            id: file.id,
+            name: file.name,
+            mimeType: file.mimeType,
+            size: file.size,
+          })),
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? optimistic : p)),
+    );
+
+    let gotAssistant = false;
+    let finishedCleanly = false;
+    let liveText = "";
+    let liveTools: ToolEvent[] = [];
+    let liveActivity = startActivity;
+
+    try {
+      const res = await fetch(`/api/projects/${projectId}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          message: message ?? "",
+          mode: options.mode,
+          modelId: options.modelId,
+          images: images.map((image) => ({
+            name: image.name || "image",
+            mimeType: image.mimeType,
+            data: image.data,
+            width: image.width,
+            height: image.height,
+          })),
+          files: files.map((file) => ({
+            name: file.name || "file",
+            mimeType: file.mimeType,
+            data: file.data,
+          })),
+        }),
+      });
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(data?.error || `Chat failed (${res.status})`);
+      }
+
+      if (!res.body) {
+        throw new Error("No stream from server — retry once");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() ?? "";
+
+        for (const part of parts) {
+          const line = part
+            .split("\n")
+            .find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          const payload = line.slice(6);
+          if (payload === "[DONE]") continue;
+
+          let event: StreamEvent;
+          try {
+            event = JSON.parse(payload) as StreamEvent;
+          } catch {
+            continue;
+          }
+
+          if (event.type === "heartbeat") {
+            continue;
+          }
+
+          if (event.type === "assistant") {
+            gotAssistant = true;
+            liveText += event.text;
+            cacheStream(projectId, { text: liveText, error: null });
+          } else if (event.type === "thinking") {
+            liveActivity = [
+              ...liveActivity,
+              `thinking: ${event.text.slice(0, 180)}`,
+            ];
+            cacheStream(projectId, { activity: liveActivity });
+          } else if (event.type === "terminal") {
+            liveActivity = [...liveActivity, event.line];
+            cacheStream(projectId, { activity: liveActivity });
+          } else if (event.type === "tool") {
+            liveTools = [
+              ...liveTools,
+              {
+                id: `${Date.now()}-${liveTools.length}`,
+                name: event.name,
+                detail: event.detail,
+              },
+            ];
+            liveActivity = [
+              ...liveActivity,
+              `[${event.name}${event.status ? `:${event.status}` : ""}] ${event.detail ?? ""}`.trim(),
+            ];
+            cacheStream(projectId, {
+              tools: liveTools,
+              activity: liveActivity,
+            });
+          } else if (event.type === "status") {
+            const next = event.status.toLowerCase();
+            if (next !== "running" && next !== "creating") {
+              cacheStream(projectId, { status: event.status });
+            } else {
+              const cur = streamCacheRef.current.get(projectId)?.status;
+              cacheStream(projectId, { status: cur || "working…" });
+            }
+          } else if (event.type === "error") {
+            if (!gotAssistant) {
+              cacheStream(projectId, { error: event.message });
+            } else {
+              liveActivity = [...liveActivity, `note: ${event.message}`];
+              cacheStream(projectId, { activity: liveActivity });
+            }
+          } else if (event.type === "done") {
+            finishedCleanly = true;
+            const list = await refreshProjects();
+            const fresh = list.find((p) => p.id === event.projectId);
+            if (fresh) {
+              setProjects((prev) =>
+                prev.map((p) => (p.id === fresh.id ? fresh : p)),
+              );
+            }
+            liveActivity = [
+              ...liveActivity,
+              "── ready for your next message ──",
+            ];
+            cacheStream(projectId, {
+              text: "",
+              tools: [],
+              status: null,
+              error: null,
+              activity: liveActivity,
+            });
+            if (selectedIdRef.current === event.projectId) {
+              await refreshFiles(event.projectId);
+            }
+          }
+        }
+      }
+
+      if (!finishedCleanly) {
+        await refreshProjects();
+        if (selectedIdRef.current === projectId) {
+          await refreshFiles(projectId);
+        }
+        if (gotAssistant) {
+          liveActivity = [
+            ...liveActivity,
+            "── stream ended · project refreshed · you can keep chatting ──",
+          ];
+          cacheStream(projectId, {
+            text: "",
+            error: null,
+            activity: liveActivity,
+            status: null,
+            tools: [],
+          });
+        } else {
+          cacheStream(projectId, {
+            error:
+              "Connection dropped before a reply. Send again — agent is warm.",
+            status: null,
+          });
+        }
+      }
+    } catch (err) {
+      const aborted =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      await refreshProjects().catch(() => null);
+      if (aborted) {
+        liveActivity = [...liveActivity, "── stopped ──"];
+        cacheStream(projectId, {
+          error: null,
+          activity: liveActivity,
+          status: null,
+        });
+      } else if (gotAssistant) {
+        liveActivity = [
+          ...liveActivity,
+          `note: ${err instanceof Error ? err.message : "network hiccup"} — reply kept`,
+        ];
+        cacheStream(projectId, {
+          error: null,
+          activity: liveActivity,
+          text: "",
+          tools: [],
+          status: null,
+        });
+      } else {
+        cacheStream(projectId, {
+          error: err instanceof Error ? err.message : "Chat failed",
+          status: null,
+        });
+      }
+    } finally {
+      if (abortByProjectRef.current.get(projectId) === controller) {
+        abortByProjectRef.current.delete(projectId);
+      }
+      markBusy(projectId, false);
+      const cached = streamCacheRef.current.get(projectId);
+      if (cached) {
+        cacheStream(projectId, {
+          text: "",
+          tools: [],
+          status: null,
+          activity: cached.activity,
+          error: cached.error,
+        });
+      }
+    }
+  }
+
+  return (
+    <div className="studio-shell flex h-dvh min-h-0 flex-col overflow-hidden">
+      <header className="studio-topbar flex shrink-0 items-center justify-between px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <Link href="/" className="display text-xl tracking-tight">
+            Forge
+          </Link>
+          <span className="hidden h-4 w-px bg-line sm:block" />
+          <span className="hidden text-sm text-ink-soft sm:inline">Studio</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`mono hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide sm:inline ${
+              agentMode === "live"
+                ? "bg-[color-mix(in_oklab,var(--mint)_18%,transparent)] text-mint"
+                : "bg-[color-mix(in_oklab,var(--amber)_18%,transparent)] text-amber"
+            }`}
+          >
+            {agentMode === "live" ? "CURSOR LIVE" : "DEMO"}
+          </span>
+          <span
+            className={`mono hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide md:inline ${
+              studioroomMode === "live"
+                ? "bg-[color-mix(in_oklab,var(--mint)_18%,transparent)] text-mint"
+                : "bg-surface-2 text-ink-soft"
+            }`}
+            title={
+              studioroomMode === "live"
+                ? "STUDIOROOM_API_KEY is set"
+                : "Add STUDIOROOM_API_KEY in .env.local"
+            }
+          >
+            {studioroomMode === "live" ? "STUDIO ROOM" : "STUDIO ROOM OFF"}
+          </span>
+          {authRequired ? (
+            <button
+              type="button"
+              className="studio-chip"
+              onClick={async () => {
+                await fetch("/api/auth/logout", { method: "POST" });
+                window.location.href = "/login";
+              }}
+            >
+              Sign out
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-mint px-3.5 py-2 text-sm"
+            onClick={() => setModalOpen(true)}
+          >
+            New project
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--danger)_25%,white)] bg-[color-mix(in_oklab,var(--danger)_8%,white)] px-4 py-2 text-sm text-danger sm:px-5">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="shrink-0 text-xs font-semibold underline"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      <div className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="studio-projects hidden min-h-0 border-r border-[#222] lg:flex lg:flex-col">
+          <div className="flex min-h-0 flex-1 flex-col px-3 py-4">
+            <div className="studio-projects-label mono px-2 text-[10px] uppercase tracking-[0.18em]">
+              Projects
+            </div>
+            {loading ? (
+              <p className="studio-projects-label mt-4 px-2 text-sm">Loading…</p>
+            ) : projects.length === 0 ? (
+              <div className="studio-projects-empty mt-4 rounded-2xl p-4 text-sm leading-relaxed">
+                No projects yet. Create one to spin up its agent.
+              </div>
+            ) : (
+              <ul className="studio-scroll mt-3 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+                {projects.map((project) => {
+                  const active = project.id === selectedId;
+                  return (
+                    <li key={project.id} className="group relative">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(project.id)}
+                        className={
+                          active
+                            ? "studio-projects-item studio-projects-active"
+                            : "studio-projects-item"
+                        }
+                        style={
+                          active
+                            ? { background: "#ffffff", color: "#0a0a0a" }
+                            : { background: "transparent", color: "#f5f5f5" }
+                        }
+                      >
+                        <div
+                          className="studio-projects-name"
+                          style={{
+                            display: "block",
+                            color: active ? "#0a0a0a" : "#f5f5f5",
+                          }}
+                        >
+                          {project.name}
+                        </div>
+                        <div
+                          className="studio-projects-meta"
+                          style={{
+                            display: "block",
+                            marginTop: 2,
+                            color: active ? "#525252" : "#a3a3a3",
+                          }}
+                        >
+                          {project.description || "Untitled brief"}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title={`Delete ${project.name}`}
+                        aria-label={`Delete ${project.name}`}
+                        className="studio-projects-delete absolute right-1.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg opacity-0 transition group-hover:opacity-100 focus:opacity-100"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDelete(project);
+                        }}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 14 14"
+                          fill="none"
+                          aria-hidden
+                        >
+                          <path
+                            d="M2.5 3.5h9M5.5 3.5V2.5h3v1M4 3.5l.5 8h5l.5-8"
+                            stroke="currentColor"
+                            strokeWidth="1.3"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </aside>
+
+        {/* Mobile project picker */}
+        <div className="border-b border-line/70 bg-surface/60 px-3 py-2 lg:hidden">
+          <select
+            className="field py-2 text-sm"
+            value={selectedId ?? ""}
+            onChange={(e) => setSelectedId(e.target.value || null)}
+          >
+            <option value="">Select project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <main className="studio-main min-h-0 border-b border-line/70 lg:border-b-0">
+          {selected ? (
+            <ChatPanel
+              project={selected}
+              agentMode={agentMode}
+              hosted={hosted}
+              indexFileUrl={indexFileUrl}
+              homepagePath={homepagePath}
+              streamingText={streamingText}
+              toolEvents={toolEvents}
+              status={status}
+              busy={busy}
+              elapsedSec={elapsedSec}
+              onSend={handleSend}
+              onCancel={handleCancel}
+            />
+          ) : (
+            <div className="grid h-full place-items-center px-6 py-16 text-center">
+              <div>
+                <h2 className="display text-4xl tracking-tight">
+                  Pick or create a project
+                </h2>
+                <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-ink-soft">
+                  Each project gets its own Cursor agent and disk workspace.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-mint mt-6"
+                  onClick={() => setModalOpen(true)}
+                >
+                  Create first project
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+        </div>
+
+        <WorkspacePanel
+          projectId={selectedId}
+          workspacePath={selected?.workspacePath ?? null}
+          workspaceFileUrl={workspaceFileUrl}
+          indexFileUrl={indexFileUrl}
+          homepagePath={homepagePath}
+          tree={tree}
+          selectedPath={selectedPath}
+          selectedFileUrl={selectedFileUrl}
+          fileContent={fileContent}
+          activityLines={activityLines}
+          openTab={dockTab}
+          onOpenTab={setDockTab}
+          hosted={hosted}
+          onSelectFile={openFile}
+          onRefreshFiles={() => {
+            if (selectedId) void refreshFiles(selectedId);
+          }}
+          onCloseFile={() => {
+            setSelectedPath(null);
+            setSelectedFileUrl(null);
+            setFileContent(null);
+          }}
+        />
+      </div>
+
+      <CreateProjectModal
+        open={modalOpen}
+        busy={creating}
+        onClose={() => setModalOpen(false)}
+        onCreate={handleCreate}
+      />
+    </div>
+  );
+}
