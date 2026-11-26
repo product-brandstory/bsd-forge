@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FileUrlBar } from "@/components/studio/FileUrlBar";
+import { FileUrlBar, type PageLink } from "@/components/studio/FileUrlBar";
 import {
   FORGE_CHAT_MODES,
   type ForgeChatMode,
@@ -158,6 +158,8 @@ type Props = {
   /** Local file:// to homepage when known */
   indexFileUrl?: string | null;
   homepagePath?: string | null;
+  /** All HTML pages for the page picker dropdown */
+  pages?: PageLink[];
   streamingText: string;
   toolEvents: ToolEvent[];
   status: string | null;
@@ -264,6 +266,7 @@ export function ChatPanel({
   hosted = false,
   indexFileUrl = null,
   homepagePath = null,
+  pages = [],
   streamingText,
   toolEvents,
   status,
@@ -392,7 +395,7 @@ export function ChatPanel({
       <header className="border-b border-line/70 px-5 py-4 sm:px-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="display truncate text-[1.65rem] tracking-tight text-ink">
+            <h2 className="display truncate text-[1.55rem] tracking-tight text-ink">
               {project.name}
             </h2>
             <p className="mt-1 truncate text-sm text-ink-soft">
@@ -400,18 +403,24 @@ export function ChatPanel({
             </p>
           </div>
           <div
-            className={`mono shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide ${
+            className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] ${
               agentMode === "live"
-                ? "bg-[color-mix(in_oklab,var(--mint)_18%,transparent)] text-mint"
-                : "bg-[color-mix(in_oklab,var(--amber)_18%,transparent)] text-amber"
+                ? "bg-[color-mix(in_oklab,var(--mint)_12%,transparent)] text-mint-deep"
+                : "bg-[color-mix(in_oklab,var(--amber)_16%,transparent)] text-amber"
             }`}
+            title={
+              agentMode === "live"
+                ? "Agent is connected and ready"
+                : "Demo mode — replies are simulated"
+            }
           >
-            {agentMode === "live" ? "LIVE" : "DEMO"}
+            {agentMode === "live" ? "Live" : "Demo"}
           </div>
         </div>
         <div className="mt-3">
           <FileUrlBar
             projectId={project.id}
+            pages={pages}
             fileUrl={
               indexFileUrl ||
               toFileUrl(

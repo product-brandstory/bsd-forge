@@ -1,7 +1,7 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { buildFileTree, readWorkspaceFile } from "@/lib/file-tree";
-import { findHomepageRelative } from "@/lib/homepage";
+import { findHomepageRelative, pagesFromTree } from "@/lib/homepage";
 import { fileUrlForWorkspaceFile } from "@/lib/paths";
 import { getProject } from "@/lib/project-store";
 
@@ -38,15 +38,17 @@ export async function GET(request: Request, context: Ctx) {
 
   const tree = await buildFileTree(project.workspacePath);
   const homepagePath = await findHomepageRelative(project.workspacePath);
+  const pages = pagesFromTree(project.workspacePath, tree);
   const indexFileUrl = homepagePath
     ? fileUrlForWorkspaceFile(project.workspacePath, homepagePath)
-    : null;
+    : pages[0]?.fileUrl ?? null;
 
   return NextResponse.json({
     tree,
     workspacePath: project.workspacePath,
     workspaceFileUrl,
     indexFileUrl,
-    homepagePath,
+    homepagePath: homepagePath ?? pages[0]?.path ?? null,
+    pages,
   });
 }

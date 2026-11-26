@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { ForgeLogo } from "@/components/studio/ForgeLogo";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -41,10 +42,10 @@ export default function LoginPage() {
     <div className="studio-shell grid min-h-dvh place-items-center px-6">
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-md rounded-3xl border border-line bg-white p-8 shadow-[0_24px_60px_rgba(0,0,0,0.08)]"
+        className="w-full max-w-md rounded-3xl border border-line bg-white p-8 shadow-[0_24px_60px_rgba(11,36,35,0.08)]"
       >
-        <div className="display text-3xl tracking-tight text-ink">Forge</div>
-        <p className="mt-2 text-sm text-ink-soft">
+        <ForgeLogo href="" showStudio />
+        <p className="mt-3 text-sm text-ink-soft">
           Sign in with your studio credentials to continue.
         </p>
 

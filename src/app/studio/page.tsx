@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ForgeLogo } from "@/components/studio/ForgeLogo";
 import { StudioApp } from "@/components/studio/StudioApp";
 
 export default function StudioPage() {
@@ -14,9 +15,9 @@ export default function StudioPage() {
   if (!mounted) {
     return (
       <div className="studio-shell grid min-h-screen place-items-center px-6">
-        <div className="text-center">
-          <div className="display text-3xl tracking-tight">Forge</div>
-          <p className="mt-2 text-sm text-ink-soft">Loading studio…</p>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <ForgeLogo href="" />
+          <p className="text-sm text-ink-soft">Loading studio…</p>
         </div>
       </div>
     );

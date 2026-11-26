@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChatPanel,
@@ -8,6 +7,7 @@ import {
   type PendingAttachment,
 } from "@/components/studio/ChatPanel";
 import { CreateProjectModal } from "@/components/studio/CreateProjectModal";
+import { ForgeLogo } from "@/components/studio/ForgeLogo";
 import {
   WorkspacePanel,
   type WorkspaceTab,
@@ -37,6 +37,9 @@ export function StudioApp() {
   const [workspaceFileUrl, setWorkspaceFileUrl] = useState<string | null>(null);
   const [indexFileUrl, setIndexFileUrl] = useState<string | null>(null);
   const [homepagePath, setHomepagePath] = useState<string | null>(null);
+  const [pages, setPages] = useState<
+    { path: string; fileUrl: string; label?: string }[]
+  >([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [selectedFileUrl, setSelectedFileUrl] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -91,11 +94,13 @@ export function StudioApp() {
       workspaceFileUrl?: string;
       indexFileUrl?: string | null;
       homepagePath?: string | null;
+      pages?: { path: string; fileUrl: string; label?: string }[];
     };
     setTree(data.tree);
     setWorkspaceFileUrl(data.workspaceFileUrl ?? null);
     setIndexFileUrl(data.indexFileUrl ?? null);
     setHomepagePath(data.homepagePath ?? null);
+    setPages(data.pages ?? []);
   }, []);
 
   useEffect(() => {
@@ -141,6 +146,7 @@ export function StudioApp() {
       setWorkspaceFileUrl(null);
       setIndexFileUrl(null);
       setHomepagePath(null);
+      setPages([]);
       setSelectedPath(null);
       setSelectedFileUrl(null);
       setFileContent(null);
@@ -614,37 +620,36 @@ export function StudioApp() {
 
   return (
     <div className="studio-shell flex h-dvh min-h-0 flex-col overflow-hidden">
-      <header className="studio-topbar flex shrink-0 items-center justify-between px-4 py-3 sm:px-5">
-        <div className="flex items-center gap-2.5">
-          <Link href="/" className="display text-xl tracking-tight">
-            Forge
-          </Link>
-          <span className="hidden h-4 w-px bg-line sm:block" />
-          <span className="hidden text-sm text-ink-soft sm:inline">Studio</span>
-        </div>
-        <div className="flex items-center gap-2">
+      <header className="studio-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <ForgeLogo />
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <span
-            className={`mono hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide sm:inline ${
+            className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] sm:inline ${
               agentMode === "live"
-                ? "bg-[color-mix(in_oklab,var(--mint)_18%,transparent)] text-mint"
-                : "bg-[color-mix(in_oklab,var(--amber)_18%,transparent)] text-amber"
+                ? "bg-[color-mix(in_oklab,var(--mint)_12%,transparent)] text-mint-deep"
+                : "hidden bg-[color-mix(in_oklab,var(--amber)_16%,transparent)] text-amber sm:inline"
             }`}
+            title={
+              agentMode === "live"
+                ? "Cursor agent is live"
+                : "Demo mode — add CURSOR_API_KEY for live agents"
+            }
           >
-            {agentMode === "live" ? "CURSOR LIVE" : "DEMO"}
+            {agentMode === "live" ? "Cursor live" : "Demo"}
           </span>
           <span
-            className={`mono hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide md:inline ${
+            className={`hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] md:inline ${
               studioroomMode === "live"
-                ? "bg-[color-mix(in_oklab,var(--mint)_18%,transparent)] text-mint"
+                ? "bg-[color-mix(in_oklab,var(--mint)_12%,transparent)] text-mint-deep"
                 : "bg-surface-2 text-ink-soft"
             }`}
             title={
               studioroomMode === "live"
-                ? "STUDIOROOM_API_KEY is set"
+                ? "Studio Room connected"
                 : "Add STUDIOROOM_API_KEY in .env.local"
             }
           >
-            {studioroomMode === "live" ? "STUDIO ROOM" : "STUDIO ROOM OFF"}
+            {studioroomMode === "live" ? "Studio Room" : "Studio Room off"}
           </span>
           {authRequired ? (
             <button
@@ -683,9 +688,9 @@ export function StudioApp() {
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1">
         <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <aside className="studio-projects hidden min-h-0 border-r border-[#222] lg:flex lg:flex-col">
+        <aside className="studio-projects hidden min-h-0 border-r border-[color-mix(in_oklab,white_8%,transparent)] lg:flex lg:flex-col">
           <div className="flex min-h-0 flex-1 flex-col px-3 py-4">
-            <div className="studio-projects-label mono px-2 text-[10px] uppercase tracking-[0.18em]">
+            <div className="studio-projects-label px-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
               Projects
             </div>
             {loading ? (
@@ -695,7 +700,7 @@ export function StudioApp() {
                 No projects yet. Create one to spin up its agent.
               </div>
             ) : (
-              <ul className="studio-scroll mt-3 min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+              <ul className="studio-scroll mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto">
                 {projects.map((project) => {
                   const active = project.id === selectedId;
                   return (
@@ -708,29 +713,9 @@ export function StudioApp() {
                             ? "studio-projects-item studio-projects-active"
                             : "studio-projects-item"
                         }
-                        style={
-                          active
-                            ? { background: "#ffffff", color: "#0a0a0a" }
-                            : { background: "transparent", color: "#f5f5f5" }
-                        }
                       >
-                        <div
-                          className="studio-projects-name"
-                          style={{
-                            display: "block",
-                            color: active ? "#0a0a0a" : "#f5f5f5",
-                          }}
-                        >
-                          {project.name}
-                        </div>
-                        <div
-                          className="studio-projects-meta"
-                          style={{
-                            display: "block",
-                            marginTop: 2,
-                            color: active ? "#525252" : "#a3a3a3",
-                          }}
-                        >
+                        <div className="studio-projects-name">{project.name}</div>
+                        <div className="studio-projects-meta">
                           {project.description || "Untitled brief"}
                         </div>
                       </button>
@@ -792,6 +777,7 @@ export function StudioApp() {
               hosted={hosted}
               indexFileUrl={indexFileUrl}
               homepagePath={homepagePath}
+              pages={pages}
               streamingText={streamingText}
               toolEvents={toolEvents}
               status={status}
@@ -828,6 +814,7 @@ export function StudioApp() {
           workspaceFileUrl={workspaceFileUrl}
           indexFileUrl={indexFileUrl}
           homepagePath={homepagePath}
+          pages={pages}
           tree={tree}
           selectedPath={selectedPath}
           selectedFileUrl={selectedFileUrl}

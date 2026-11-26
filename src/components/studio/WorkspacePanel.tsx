@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { FileTree } from "@/components/studio/FileTree";
-import { FileUrlBar } from "@/components/studio/FileUrlBar";
+import {
+  FileUrlBar,
+  type PageLink,
+} from "@/components/studio/FileUrlBar";
 import type { FileNode } from "@/lib/types";
 
 export type WorkspaceTab = "files" | "terminal" | "preview";
@@ -22,6 +25,7 @@ type Props = {
   workspaceFileUrl: string | null;
   indexFileUrl: string | null;
   homepagePath?: string | null;
+  pages?: PageLink[];
   tree: FileNode[];
   selectedPath: string | null;
   selectedFileUrl: string | null;
@@ -105,6 +109,7 @@ export function WorkspacePanel({
   workspaceFileUrl,
   indexFileUrl,
   homepagePath = null,
+  pages = [],
   tree,
   selectedPath,
   selectedFileUrl,
@@ -121,11 +126,30 @@ export function WorkspacePanel({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewMode, setPreviewMode] = useState<"static" | "server">("static");
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [previewPagePath, setPreviewPagePath] = useState(
+    homepagePath || pages[0]?.path || "index.html",
+  );
   const termRef = useRef<HTMLPreElement>(null);
   const previewLogRef = useRef<HTMLPreElement>(null);
 
+  useEffect(() => {
+    const preferred = homepagePath || pages[0]?.path;
+    if (!preferred) return;
+    if (
+      !pages.length ||
+      pages.some((p) => p.path === previewPagePath)
+    ) {
+      if (!pages.length) setPreviewPagePath(preferred);
+      return;
+    }
+    setPreviewPagePath(preferred);
+  }, [homepagePath, pages, previewPagePath]);
+
   const staticPreviewUrl = projectId
-    ? `/api/projects/${projectId}/site/index.html`
+    ? `/api/projects/${projectId}/site/${previewPagePath
+        .split("/")
+        .map((part) => encodeURIComponent(part))
+        .join("/")}`
     : null;
 
   useEffect(() => {
@@ -332,10 +356,11 @@ export function WorkspacePanel({
               ) : openTab === "files" ? (
                 <>
                   <div className="shrink-0 space-y-2 border-b border-line/70 px-3 py-3">
-                    {(indexFileUrl || workspaceFileUrl) ? (
+                    {pages.length || indexFileUrl || workspaceFileUrl ? (
                       <FileUrlBar
                         projectId={projectId}
-                        fileUrl={indexFileUrl || workspaceFileUrl!}
+                        pages={pages}
+                        fileUrl={indexFileUrl || workspaceFileUrl || ""}
                         relativePath={homepagePath || ""}
                         label={folderLabel || undefined}
                         compact
@@ -398,14 +423,16 @@ export function WorkspacePanel({
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col">
                   <div className="shrink-0 space-y-2 border-b border-line/70 px-3 py-3">
-                    {indexFileUrl ? (
+                    {pages.length || indexFileUrl ? (
                       <FileUrlBar
                         projectId={projectId}
-                        fileUrl={indexFileUrl}
+                        pages={pages}
+                        fileUrl={indexFileUrl || ""}
                         relativePath={homepagePath || "index.html"}
-                        label={homepagePath || "index.html"}
+                        label="Page"
                         compact
                         hosted={hosted}
+                        onSelect={(page) => setPreviewPagePath(page.path)}
                       />
                     ) : null}
                     <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-2 px-3 py-2.5">
