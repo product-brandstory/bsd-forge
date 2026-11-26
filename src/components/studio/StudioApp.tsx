@@ -114,12 +114,10 @@ export function StudioApp() {
         if (healthRes.ok) {
           const health = (await healthRes.json()) as {
             agentMode?: "live" | "demo";
-            studioroomMode?: "live" | "off";
             hosted?: boolean;
             authRequired?: boolean;
           };
           if (health.agentMode) setAgentMode(health.agentMode);
-          if (health.studioroomMode) setStudioroomMode(health.studioroomMode);
           setHosted(Boolean(health.hosted));
           setAuthRequired(Boolean(health.authRequired));
         }
