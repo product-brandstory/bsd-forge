@@ -20,7 +20,6 @@ export function StudioApp() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [agentMode, setAgentMode] = useState<"live" | "demo">("demo");
-  const [studioroomMode, setStudioroomMode] = useState<"live" | "off">("off");
   const [hosted, setHosted] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -623,34 +622,6 @@ export function StudioApp() {
       <header className="studio-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <ForgeLogo />
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <span
-            className={`rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] sm:inline ${
-              agentMode === "live"
-                ? "bg-[color-mix(in_oklab,var(--mint)_12%,transparent)] text-mint-deep"
-                : "hidden bg-[color-mix(in_oklab,var(--amber)_16%,transparent)] text-amber sm:inline"
-            }`}
-            title={
-              agentMode === "live"
-                ? "Cursor agent is live"
-                : "Demo mode — add CURSOR_API_KEY for live agents"
-            }
-          >
-            {agentMode === "live" ? "Cursor live" : "Demo"}
-          </span>
-          <span
-            className={`hidden rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] md:inline ${
-              studioroomMode === "live"
-                ? "bg-[color-mix(in_oklab,var(--mint)_12%,transparent)] text-mint-deep"
-                : "bg-surface-2 text-ink-soft"
-            }`}
-            title={
-              studioroomMode === "live"
-                ? "Studio Room connected"
-                : "Add STUDIOROOM_API_KEY in .env.local"
-            }
-          >
-            {studioroomMode === "live" ? "Studio Room" : "Studio Room off"}
-          </span>
           {authRequired ? (
             <button
               type="button"
