@@ -124,8 +124,8 @@ Browser (team link)
 
 ## Skills
 
-### MotionSites (visual craft)
-[Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) lives under `skills/motionsites-web-builder/` for cinematic websites, heroes, and animation.
+### MotionSites (visual craft — opt-in)
+[Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) lives under `skills/motionsites-web-builder/`. Forge loads it **only** when the chat explicitly asks for MotionSites (e.g. “use motionsites”, “with MotionSites”). Plain website / replicate requests do not load it.
 
 ### India landing guardrails (content reference)
 `skills/india-landing-guardrails/` holds India-first CRO / page-type / SEO-AEO-GEO / FAQ guidance for bulk landings. Agents **refer** to it; they do not rigidly enforce every rule.

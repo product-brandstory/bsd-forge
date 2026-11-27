@@ -23,7 +23,7 @@ import {
   indiaGuardrailsBrief,
   indiaGuardrailsDir,
   looksLikeContentGuardrailRequest,
-  looksLikeWebBuildRequest,
+  looksLikeMotionsitesOptIn,
   motionsitesAgentBrief,
   motionsitesSkillDir,
 } from "@/lib/skills";
@@ -257,15 +257,13 @@ async function runLiveAgent(
   ].join("\n");
 
   const desc = project.description || "";
-  const wantsWebBuild =
-    !isFollowUp ||
-    looksLikeWebBuildRequest(prompt) ||
-    looksLikeWebBuildRequest(desc);
+  // MotionSites only when the user explicitly asks (e.g. "use motionsites").
+  const wantsMotionsites =
+    looksLikeMotionsitesOptIn(prompt) || looksLikeMotionsitesOptIn(desc);
   const wantsContentGuardrails =
-    wantsWebBuild ||
     looksLikeContentGuardrailRequest(prompt) ||
     looksLikeContentGuardrailRequest(desc);
-  const motionsitesBrief = wantsWebBuild ? motionsitesAgentBrief() : "";
+  const motionsitesBrief = wantsMotionsites ? motionsitesAgentBrief() : "";
   const indiaBrief = wantsContentGuardrails ? indiaGuardrailsBrief() : "";
 
   const systemHint = [
@@ -275,8 +273,13 @@ async function runLiveAgent(
     "Prefer static HTML/CSS/JS that opens via file:// without requiring the user to start a server.",
     "When sharing local HTML/files, ALWAYS give absolute file:// links (including index.html / about.html etc.).",
     `Workspace: ${project.workspacePath}`,
-    `MotionSites skill path: ${motionsitesSkillDir()}`,
-    `India content guardrails path: ${indiaGuardrailsDir()} (reference only — adapt, do not rigidly enforce)`,
+    "Do NOT load or follow the MotionSites skill unless the user explicitly asks to use MotionSites.",
+    wantsMotionsites
+      ? `MotionSites skill path (opt-in this turn): ${motionsitesSkillDir()}`
+      : "",
+    wantsContentGuardrails
+      ? `India content guardrails path: ${indiaGuardrailsDir()} (reference only — adapt, do not rigidly enforce)`
+      : "",
     terminalRules,
     studioroomHint,
     "Be fast and interactive like Cursor — change files, then reply briefly.",
@@ -293,7 +296,7 @@ async function runLiveAgent(
       ? `▶ Follow-up on warm agent (${project.workspacePath})`
       : `▶ Agent ready in ${project.workspacePath}`,
   });
-  if (wantsWebBuild) {
+  if (wantsMotionsites) {
     emit({
       type: "terminal",
       line: `▶ MotionSites web-builder skill loaded (${motionsitesSkillDir()})`,
@@ -323,14 +326,17 @@ async function runLiveAgent(
     ? [
         terminalRules,
         modeHint,
+        "Do NOT use the MotionSites skill unless the user explicitly asked for MotionSites in this message.",
         motionsitesBrief
-          ? `Use MotionSites skill at ${motionsitesSkillDir()} for web/animation work.\n${motionsitesBrief}`
-          : `For website/animation work, read ${motionsitesSkillDir()}/SKILL.md and FORGE.md.`,
+          ? `User opted into MotionSites — follow skill at ${motionsitesSkillDir()}.\n${motionsitesBrief}`
+          : "",
         indiaBrief
           ? `India landing/CRO/SEO guardrails at ${indiaGuardrailsDir()} — refer for bulk landing copy; do not rigidly enforce.\n${indiaBrief}`
-          : `For bulk India landings / SEO-FAQ copy, optionally read ${indiaGuardrailsDir()}/DIGEST.md.`,
+          : "",
         `User request:\n${prompt}`,
-      ].join("\n\n")
+      ]
+        .filter(Boolean)
+        .join("\n\n")
     : `${systemHint}\n${modeHint}\n\nUser request:\n${prompt}`;
 
   let run;

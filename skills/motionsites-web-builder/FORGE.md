@@ -1,6 +1,11 @@
 # Forge + MotionSites Web Builder
 
-Use this skill whenever the user asks to build, redesign, animate, or upgrade a website, landing page, or hero.
+**Opt-in only.** Forge loads this skill only when the user explicitly asks for MotionSites (e.g. “use motionsites”, “with MotionSites”, “motionsites skill”).
+
+Do **not** apply this skill for ordinary website builds, site replication, screenshots-to-HTML, or plain landing pages unless MotionSites was requested.
+
+## When loaded
+Use this skill for cinematic / animated / parallax / award-level builds the user tied to MotionSites.
 
 ## Forge rules (override conflicting skill defaults)
 - Default deliverable: **static** `index.html` (CDN libs OK) that opens via `file://` or Forge preview — no Next/React unless the user asks.

@@ -32,7 +32,7 @@ function readIfExists(filePath: string, maxChars = 24_000) {
 
 /**
  * Inject MotionSites web-builder guidance into the agent brief.
- * Always include for website / animation / landing / hero work; cheap enough to always attach a compact brief.
+ * Only when the user explicitly opts in (see looksLikeMotionsitesOptIn).
  */
 export function motionsitesAgentBrief(): string {
   const dir = motionsitesSkillDir();
@@ -52,14 +52,15 @@ export function motionsitesAgentBrief(): string {
   }
 
   return [
-    "## MotionSites Web Builder skill (REQUIRED for websites / heroes / animation)",
+    "## MotionSites Web Builder skill (OPT-IN — user asked for MotionSites)",
     `Skill directory (read files with your tools): ${dir}`,
-    "When the user wants a website, landing page, hero, portfolio, redesign, or motion/animation:",
+    "The user explicitly asked to use MotionSites. Follow that craft for this request:",
     "1. Follow FORGE.md + SKILL.md workflow.",
     "2. Pick a reference from examples/INDEX.md (or MotionSites MCP if available).",
     "3. Use techniques under references/techniques/ for scroll, 3D, video, type motion, glass, etc.",
     "4. Prefer cinematic media from media/MEDIA.md or Studioroom generate when configured.",
     "5. Deliver polished static HTML by default; iterate until it looks award-level.",
+    "Do not use MotionSites on later turns unless the user asks for it again.",
     "",
     forgeGuide ? `### FORGE.md\n${forgeGuide}` : "",
     skill ? `### SKILL.md\n${skill}` : "",
@@ -104,11 +105,26 @@ export function indiaGuardrailsBrief(): string {
     .join("\n\n");
 }
 
-/** Detect if the user message is about building/animating a site. */
-export function looksLikeWebBuildRequest(text: string) {
-  return /\b(website|web\s*site|landing\s*page|hero|homepage|home\s*page|portfolio|animate|animation|gsap|scroll|redesign|ui|frontend|web\s*page|motionsites|cinematic|bulk\s*landing|seo|aeo|faq|cro)\b/i.test(
-    text,
+/**
+ * Explicit MotionSites opt-in only.
+ * Examples that match: "use motionsites", "with MotionSites", "motionsites skill",
+ * "build a parallax site using motionsites".
+ * Does NOT match plain "website", "landing page", "replicate", "animate" alone.
+ */
+export function looksLikeMotionsitesOptIn(text: string) {
+  const t = (text || "").trim();
+  if (!t) return false;
+  return (
+    /\bmotion\s*sites?\b/i.test(t) ||
+    /\buse\s+motionsites\b/i.test(t) ||
+    /\bwith\s+motionsites\b/i.test(t) ||
+    /\bmotionsites\s+skill\b/i.test(t)
   );
+}
+
+/** @deprecated Prefer looksLikeMotionsitesOptIn — kept for any external callers. */
+export function looksLikeWebBuildRequest(text: string) {
+  return looksLikeMotionsitesOptIn(text);
 }
 
 /** Detect India-market / content-governance style requests. */
