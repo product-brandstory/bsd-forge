@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { cancelProjectRun } from "@/lib/agent-pool";
+import {
+  getActiveChatRun,
+  startChatRun,
+  subscribeChatRun,
+  waitForChatRun,
+} from "@/lib/chat-runs";
 import {
   attachmentPromptLines,
   persistChatFiles,
@@ -10,7 +15,6 @@ import {
   validateIncomingImages,
 } from "@/lib/chat-images";
 import { isForgeChatMode } from "@/lib/chat-modes";
-import { runProjectChat } from "@/lib/agent-service";
 import { defaultModelId } from "@/lib/models";
 import { getProject } from "@/lib/project-store";
 import type { StreamEvent } from "@/lib/types";
@@ -50,10 +54,125 @@ const bodySchema = z.object({
     .optional()
     .transform((v) => {
       const id = typeof v === "string" ? v.trim() : "";
-      // Pass through exactly what the user selected (including "auto")
       return id || defaultModelId();
     }),
 });
+
+function sseResponse(projectId: string, startedFresh: boolean) {
+  const encoder = new TextEncoder();
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let unsubscribe: (() => void) | null = null;
+  let closed = false;
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: StreamEvent) => {
+        if (closed) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
+          );
+        } catch {
+          closed = true;
+        }
+      };
+
+      const sub = subscribeChatRun(projectId, send);
+      if (!sub) {
+        send({
+          type: "error",
+          message: "No active agent run",
+          recoverable: true,
+        });
+        try {
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      unsubscribe = sub.unsubscribe;
+
+      if (startedFresh) {
+        send({ type: "status", status: "working…" });
+      } else {
+        send({ type: "status", status: "reconnected" });
+      }
+
+      heartbeat = setInterval(() => {
+        send({ type: "heartbeat", t: Date.now() });
+      }, 12000);
+
+      try {
+        await waitForChatRun(projectId);
+      } finally {
+        if (heartbeat) clearInterval(heartbeat);
+        heartbeat = null;
+        unsubscribe?.();
+        unsubscribe = null;
+        if (!closed) {
+          try {
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          } catch {
+            // ignore
+          }
+        }
+        closed = true;
+      }
+    },
+    cancel() {
+      // Client left (tab close / navigation). Do NOT cancel the agent —
+      // the background run keeps going; reply is persisted when finished.
+      closed = true;
+      if (heartbeat) clearInterval(heartbeat);
+      heartbeat = null;
+      unsubscribe?.();
+      unsubscribe = null;
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+/** Resume / attach to an in-flight agent run after reload or reconnect. */
+export async function GET(_request: Request, context: Ctx) {
+  const { id } = await context.params;
+  const project = await getProject(id);
+  if (!project) {
+    return new Response(JSON.stringify({ error: "Project not found" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const active = getActiveChatRun(id);
+  if (!active) {
+    return new Response(JSON.stringify({ active: false }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const url = new URL(_request.url);
+  if (url.searchParams.get("stream") === "1") {
+    return sseResponse(id, false);
+  }
+
+  return new Response(JSON.stringify({ active: true, run: active }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 export async function POST(request: Request, context: Ctx) {
   const { id } = await context.params;
@@ -145,60 +264,16 @@ export async function POST(request: Request, context: Ctx) {
     ? `${displayMessage}\n\n${fileHint}`
     : displayMessage;
 
-  const encoder = new TextEncoder();
-  let heartbeat: ReturnType<typeof setInterval> | null = null;
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      const send = (event: StreamEvent) => {
-        try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
-          );
-        } catch {
-          // stream already closed
-        }
-      };
-
-      heartbeat = setInterval(() => {
-        send({ type: "heartbeat", t: Date.now() });
-      }, 12000);
-
-      try {
-        await runProjectChat(project, prompt, send, {
-          images,
-          savedImages,
-          savedFiles,
-          displayMessage,
-          mode: parsed.data.mode,
-          modelId: parsed.data.modelId,
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Chat failed";
-        send({ type: "error", message, recoverable: true });
-        send({ type: "done", projectId: project.id });
-      } finally {
-        if (heartbeat) clearInterval(heartbeat);
-        try {
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          controller.close();
-        } catch {
-          // ignore
-        }
-      }
-    },
-    cancel() {
-      if (heartbeat) clearInterval(heartbeat);
-      void cancelProjectRun(id);
-    },
+  await startChatRun({
+    project,
+    prompt,
+    images,
+    savedImages,
+    savedFiles,
+    displayMessage,
+    mode: parsed.data.mode,
+    modelId: parsed.data.modelId,
   });
 
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
+  return sseResponse(id, true);
 }

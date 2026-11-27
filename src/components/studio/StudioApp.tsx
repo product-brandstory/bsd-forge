@@ -47,6 +47,8 @@ export function StudioApp() {
   const [error, setError] = useState<string | null>(null);
   /** One AbortController per project so chatting in B never kills A's stream. */
   const abortByProjectRef = useRef(new Map<string, AbortController>());
+  /** True only when the user hit Stop — tab close must not cancel the agent. */
+  const userCancelRef = useRef(new Set<string>());
   const selectedIdRef = useRef<string | null>(null);
   const streamCacheRef = useRef(
     new Map<
@@ -174,6 +176,8 @@ export function StudioApp() {
       setActivityLines([`Workspace ready · project ${selectedId}`]);
     }
     void refreshFiles(selectedId);
+    void resumeActiveRun(selectedId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resume only on project switch
   }, [selectedId, refreshFiles]);
 
   useEffect(() => {
@@ -218,6 +222,7 @@ export function StudioApp() {
 
   async function handleCancel() {
     if (!selectedId) return;
+    userCancelRef.current.add(selectedId);
     const controller = abortByProjectRef.current.get(selectedId);
     controller?.abort();
     abortByProjectRef.current.delete(selectedId);
@@ -234,6 +239,245 @@ export function StudioApp() {
       activity,
       error: null,
     });
+    userCancelRef.current.delete(selectedId);
+  }
+
+  async function waitForBackgroundReply(projectId: string, priorMsgCount: number) {
+    cacheStream(projectId, {
+      status: "working in background…",
+      error: null,
+      activity: [
+        ...(streamCacheRef.current.get(projectId)?.activity ?? []),
+        "── tab closed / connection lost · agent kept running on server ──",
+      ],
+    });
+    markBusy(projectId, true);
+
+    for (let i = 0; i < 90; i++) {
+      if (userCancelRef.current.has(projectId)) return false;
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        const activeRes = await fetch(`/api/projects/${projectId}/chat`);
+        if (activeRes.ok) {
+          const active = (await activeRes.json()) as { active?: boolean };
+          if (!active.active) {
+            const list = await refreshProjects();
+            const fresh = list.find((p) => p.id === projectId);
+            if (fresh && fresh.messages.length > priorMsgCount) {
+              cacheStream(projectId, {
+                status: null,
+                text: "",
+                tools: [],
+                error: null,
+                activity: [
+                  ...(streamCacheRef.current.get(projectId)?.activity ?? []),
+                  "── reply ready (background) ──",
+                ],
+              });
+              if (selectedIdRef.current === projectId) {
+                await refreshFiles(projectId);
+              }
+              return true;
+            }
+            break;
+          }
+        }
+      } catch {
+        // keep polling
+      }
+    }
+
+    await refreshProjects().catch(() => null);
+    return false;
+  }
+
+  async function consumeChatStream(
+    projectId: string,
+    res: Response,
+    seed: {
+      gotAssistant: boolean;
+      liveText: string;
+      liveTools: ToolEvent[];
+      liveActivity: string[];
+    },
+  ) {
+    let gotAssistant = seed.gotAssistant;
+    let finishedCleanly = false;
+    let liveText = seed.liveText;
+    let liveTools = seed.liveTools;
+    let liveActivity = seed.liveActivity;
+
+    if (!res.body) {
+      throw new Error("No stream from server — retry once");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() ?? "";
+
+      for (const part of parts) {
+        const line = part.split("\n").find((l) => l.startsWith("data: "));
+        if (!line) continue;
+        const payload = line.slice(6);
+        if (payload === "[DONE]") continue;
+
+        let event: StreamEvent;
+        try {
+          event = JSON.parse(payload) as StreamEvent;
+        } catch {
+          continue;
+        }
+
+        if (event.type === "heartbeat") continue;
+
+        if (event.type === "assistant") {
+          gotAssistant = true;
+          liveText += event.text;
+          cacheStream(projectId, { text: liveText, error: null });
+        } else if (event.type === "thinking") {
+          liveActivity = [
+            ...liveActivity,
+            `thinking: ${event.text.slice(0, 180)}`,
+          ];
+          cacheStream(projectId, { activity: liveActivity });
+        } else if (event.type === "terminal") {
+          liveActivity = [...liveActivity, event.line];
+          cacheStream(projectId, { activity: liveActivity });
+        } else if (event.type === "tool") {
+          liveTools = [
+            ...liveTools,
+            {
+              id: `${Date.now()}-${liveTools.length}`,
+              name: event.name,
+              detail: event.detail,
+            },
+          ];
+          liveActivity = [
+            ...liveActivity,
+            `[${event.name}${event.status ? `:${event.status}` : ""}] ${event.detail ?? ""}`.trim(),
+          ];
+          cacheStream(projectId, {
+            tools: liveTools,
+            activity: liveActivity,
+          });
+        } else if (event.type === "status") {
+          const next = event.status.toLowerCase();
+          if (next === "reconnected") {
+            cacheStream(projectId, { status: "reconnected · catching up…" });
+          } else if (next !== "running" && next !== "creating" && next !== "queued") {
+            cacheStream(projectId, { status: event.status });
+          } else {
+            const cur = streamCacheRef.current.get(projectId)?.status;
+            cacheStream(projectId, { status: cur || "working…" });
+          }
+        } else if (event.type === "error") {
+          if (!gotAssistant) {
+            cacheStream(projectId, { error: event.message });
+          } else {
+            liveActivity = [...liveActivity, `note: ${event.message}`];
+            cacheStream(projectId, { activity: liveActivity });
+          }
+        } else if (event.type === "done") {
+          finishedCleanly = true;
+          const list = await refreshProjects();
+          const fresh = list.find((p) => p.id === event.projectId);
+          if (fresh) {
+            setProjects((prev) =>
+              prev.map((p) => (p.id === fresh.id ? fresh : p)),
+            );
+          }
+          liveActivity = [
+            ...liveActivity,
+            "── ready for your next message ──",
+          ];
+          cacheStream(projectId, {
+            text: "",
+            tools: [],
+            status: null,
+            error: null,
+            activity: liveActivity,
+          });
+          if (selectedIdRef.current === event.projectId) {
+            await refreshFiles(event.projectId);
+          }
+        }
+      }
+    }
+
+    return { gotAssistant, finishedCleanly, liveText, liveTools, liveActivity };
+  }
+
+  async function resumeActiveRun(projectId: string) {
+    // Already listening on this project (active send) — don't double-attach
+    if (abortByProjectRef.current.has(projectId)) return;
+
+    try {
+      const statusRes = await fetch(`/api/projects/${projectId}/chat`);
+      if (!statusRes.ok) return;
+      const statusData = (await statusRes.json()) as {
+        active?: boolean;
+      };
+      if (!statusData.active) return;
+
+      const controller = new AbortController();
+      abortByProjectRef.current.set(projectId, controller);
+      markBusy(projectId, true);
+      cacheStream(projectId, {
+        status: "reconnecting…",
+        error: null,
+        activity: [
+          ...(streamCacheRef.current.get(projectId)?.activity ?? [
+            `Workspace ready · project ${projectId}`,
+          ]),
+          "── agent still running · reattached ──",
+        ],
+      });
+
+      const res = await fetch(
+        `/api/projects/${projectId}/chat?stream=1`,
+        { signal: controller.signal },
+      );
+      if (!res.ok || !res.body) {
+        const prior = projects.find((p) => p.id === projectId)?.messages.length ?? 0;
+        await waitForBackgroundReply(projectId, prior);
+        return;
+      }
+
+      const result = await consumeChatStream(projectId, res, {
+        gotAssistant: false,
+        liveText: "",
+        liveTools: [],
+        liveActivity: streamCacheRef.current.get(projectId)?.activity ?? [],
+      });
+
+      if (!result.finishedCleanly && !userCancelRef.current.has(projectId)) {
+        const prior =
+          projects.find((p) => p.id === projectId)?.messages.length ?? 0;
+        await waitForBackgroundReply(projectId, prior);
+      }
+    } catch (err) {
+      const aborted =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      if (aborted && userCancelRef.current.has(projectId)) return;
+      if (!aborted) {
+        const prior =
+          projects.find((p) => p.id === projectId)?.messages.length ?? 0;
+        await waitForBackgroundReply(projectId, prior);
+      }
+    } finally {
+      if (abortByProjectRef.current.get(projectId)) {
+        // only clear if still ours — resume may have been replaced by send
+      }
+      markBusy(projectId, false);
+    }
   }
 
   async function openFile(path: string) {
@@ -400,10 +644,8 @@ export function StudioApp() {
       prev.map((p) => (p.id === projectId ? optimistic : p)),
     );
 
+    const priorMsgCount = optimistic.messages.length;
     let gotAssistant = false;
-    let finishedCleanly = false;
-    let liveText = "";
-    let liveTools: ToolEvent[] = [];
     let liveActivity = startActivity;
 
     try {
@@ -437,114 +679,17 @@ export function StudioApp() {
         throw new Error(data?.error || `Chat failed (${res.status})`);
       }
 
-      if (!res.body) {
-        throw new Error("No stream from server — retry once");
-      }
+      const result = await consumeChatStream(projectId, res, {
+        gotAssistant: false,
+        liveText: "",
+        liveTools: [],
+        liveActivity,
+      });
+      gotAssistant = result.gotAssistant;
+      liveActivity = result.liveActivity;
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() ?? "";
-
-        for (const part of parts) {
-          const line = part
-            .split("\n")
-            .find((l) => l.startsWith("data: "));
-          if (!line) continue;
-          const payload = line.slice(6);
-          if (payload === "[DONE]") continue;
-
-          let event: StreamEvent;
-          try {
-            event = JSON.parse(payload) as StreamEvent;
-          } catch {
-            continue;
-          }
-
-          if (event.type === "heartbeat") {
-            continue;
-          }
-
-          if (event.type === "assistant") {
-            gotAssistant = true;
-            liveText += event.text;
-            cacheStream(projectId, { text: liveText, error: null });
-          } else if (event.type === "thinking") {
-            liveActivity = [
-              ...liveActivity,
-              `thinking: ${event.text.slice(0, 180)}`,
-            ];
-            cacheStream(projectId, { activity: liveActivity });
-          } else if (event.type === "terminal") {
-            liveActivity = [...liveActivity, event.line];
-            cacheStream(projectId, { activity: liveActivity });
-          } else if (event.type === "tool") {
-            liveTools = [
-              ...liveTools,
-              {
-                id: `${Date.now()}-${liveTools.length}`,
-                name: event.name,
-                detail: event.detail,
-              },
-            ];
-            liveActivity = [
-              ...liveActivity,
-              `[${event.name}${event.status ? `:${event.status}` : ""}] ${event.detail ?? ""}`.trim(),
-            ];
-            cacheStream(projectId, {
-              tools: liveTools,
-              activity: liveActivity,
-            });
-          } else if (event.type === "status") {
-            const next = event.status.toLowerCase();
-            if (next !== "running" && next !== "creating") {
-              cacheStream(projectId, { status: event.status });
-            } else {
-              const cur = streamCacheRef.current.get(projectId)?.status;
-              cacheStream(projectId, { status: cur || "working…" });
-            }
-          } else if (event.type === "error") {
-            if (!gotAssistant) {
-              cacheStream(projectId, { error: event.message });
-            } else {
-              liveActivity = [...liveActivity, `note: ${event.message}`];
-              cacheStream(projectId, { activity: liveActivity });
-            }
-          } else if (event.type === "done") {
-            finishedCleanly = true;
-            const list = await refreshProjects();
-            const fresh = list.find((p) => p.id === event.projectId);
-            if (fresh) {
-              setProjects((prev) =>
-                prev.map((p) => (p.id === fresh.id ? fresh : p)),
-              );
-            }
-            liveActivity = [
-              ...liveActivity,
-              "── ready for your next message ──",
-            ];
-            cacheStream(projectId, {
-              text: "",
-              tools: [],
-              status: null,
-              error: null,
-              activity: liveActivity,
-            });
-            if (selectedIdRef.current === event.projectId) {
-              await refreshFiles(event.projectId);
-            }
-          }
-        }
-      }
-
-      if (!finishedCleanly) {
-        await refreshProjects();
+      if (!result.finishedCleanly && !userCancelRef.current.has(projectId)) {
+        await refreshProjects().catch(() => null);
         if (selectedIdRef.current === projectId) {
           await refreshFiles(projectId);
         }
@@ -561,11 +706,8 @@ export function StudioApp() {
             tools: [],
           });
         } else {
-          cacheStream(projectId, {
-            error:
-              "Connection dropped before a reply. Send again — agent is warm.",
-            status: null,
-          });
+          // Agent keeps running on the server — wait for persisted reply
+          await waitForBackgroundReply(projectId, priorMsgCount);
         }
       }
     } catch (err) {
@@ -573,14 +715,17 @@ export function StudioApp() {
         (err instanceof DOMException && err.name === "AbortError") ||
         (err instanceof Error && err.name === "AbortError");
       await refreshProjects().catch(() => null);
-      if (aborted) {
+      if (aborted && userCancelRef.current.has(projectId)) {
         liveActivity = [...liveActivity, "── stopped ──"];
         cacheStream(projectId, {
           error: null,
           activity: liveActivity,
           status: null,
         });
-      } else if (gotAssistant) {
+      } else if (aborted || !gotAssistant) {
+        // Tab close / network drop — do not cancel; wait for background result
+        await waitForBackgroundReply(projectId, priorMsgCount);
+      } else {
         liveActivity = [
           ...liveActivity,
           `note: ${err instanceof Error ? err.message : "network hiccup"} — reply kept`,
@@ -590,11 +735,6 @@ export function StudioApp() {
           activity: liveActivity,
           text: "",
           tools: [],
-          status: null,
-        });
-      } else {
-        cacheStream(projectId, {
-          error: err instanceof Error ? err.message : "Chat failed",
           status: null,
         });
       }
@@ -608,7 +748,9 @@ export function StudioApp() {
         cacheStream(projectId, {
           text: "",
           tools: [],
-          status: null,
+          status: cached.status?.includes("background")
+            ? cached.status
+            : null,
           activity: cached.activity,
           error: cached.error,
         });
