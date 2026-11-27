@@ -6,7 +6,7 @@ type Props = {
   className?: string;
 };
 
-/** Mark + wordmark aligned to the studio emerald theme. */
+/** Mark + wordmark aligned to the charcoal / burnt-orange theme. */
 export function ForgeLogo({
   href = "/",
   showStudio = true,
@@ -21,11 +21,20 @@ export function ForgeLogo({
       aria-hidden
       className="shrink-0"
     >
-      <rect width="28" height="28" rx="8" fill="#0B2423" />
+      <rect width="28" height="28" rx="8" fill="#111111" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="27"
+        height="27"
+        rx="7.5"
+        stroke="#FF5C00"
+        strokeOpacity="0.45"
+      />
       <g transform="translate(14 14) rotate(-18) translate(-14 -14)">
-        <rect x="7.2" y="7" width="3.2" height="14" rx="1.6" fill="#6BA892" />
-        <rect x="12.4" y="7" width="3.2" height="14" rx="1.6" fill="#3D7A64" />
-        <rect x="17.6" y="7" width="3.2" height="14" rx="1.6" fill="#0F4F3D" />
+        <rect x="7.2" y="7" width="3.2" height="14" rx="1.6" fill="#FFFFFF" />
+        <rect x="12.4" y="7" width="3.2" height="14" rx="1.6" fill="#FF8A33" />
+        <rect x="17.6" y="7" width="3.2" height="14" rx="1.6" fill="#FF5C00" />
       </g>
     </svg>
   );

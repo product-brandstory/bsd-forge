@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ForgeLogo } from "@/components/studio/ForgeLogo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export function SiteHeader() {
   return (
@@ -7,6 +8,7 @@ export function SiteHeader() {
       <ForgeLogo showStudio={false} />
 
       <nav className="flex items-center gap-2 sm:gap-3">
+        <ThemeToggle />
         <a href="#how" className="btn btn-ghost hidden sm:inline-flex px-4 py-2 text-sm">
           How it works
         </a>

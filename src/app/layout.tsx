@@ -22,6 +22,22 @@ export const metadata: Metadata = {
     "Chat to create software. Each project gets its own Cursor agent and workspace.",
 };
 
+const THEME_INIT = `
+(function () {
+  try {
+    var t = localStorage.getItem("forge-theme");
+    // Default dark (ember charcoal + orange). Explicit "light" opts out.
+    if (t !== "light") {
+      document.documentElement.classList.add("dark");
+      document.documentElement.style.colorScheme = "dark";
+    } else {
+      document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
+    }
+  } catch (e) {}
+})();
+`;
+
 const STRIP_EXTENSION_DOM = `
 (function () {
   var PREFIXES = ["bis_", "__processed_"];
@@ -77,6 +93,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <Script
+          id="forge-theme-init"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: THEME_INIT }}
+        />
         <Script
           id="strip-extension-dom"
           strategy="beforeInteractive"

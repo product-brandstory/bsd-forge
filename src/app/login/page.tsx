@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ForgeLogo } from "@/components/studio/ForgeLogo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,10 +40,13 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="studio-shell grid min-h-dvh place-items-center px-6">
+    <div className="studio-shell relative grid min-h-dvh place-items-center px-6">
+      <div className="absolute right-5 top-5 sm:right-6 sm:top-6">
+        <ThemeToggle />
+      </div>
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-md rounded-3xl border border-line bg-white p-8 shadow-[0_24px_60px_rgba(11,36,35,0.08)]"
+        className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 shadow-[var(--shadow)]"
       >
         <ForgeLogo href="" showStudio />
         <p className="mt-3 text-sm text-ink-soft">

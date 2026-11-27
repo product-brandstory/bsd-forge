@@ -596,7 +596,7 @@ export function ChatPanel({
 
         <div
           className={`studio-composer flex flex-col gap-1 p-2 transition ${
-            dragOver ? "border-mint bg-[color-mix(in_oklab,var(--mint)_8%,white)]" : ""
+            dragOver ? "border-mint bg-[color-mix(in_oklab,var(--mint)_18%,var(--surface))]" : ""
           }`}
         >
           <input

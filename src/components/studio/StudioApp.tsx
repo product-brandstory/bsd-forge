@@ -8,6 +8,7 @@ import {
 } from "@/components/studio/ChatPanel";
 import { CreateProjectModal } from "@/components/studio/CreateProjectModal";
 import { ForgeLogo } from "@/components/studio/ForgeLogo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   WorkspacePanel,
   type WorkspaceTab,
@@ -620,6 +621,7 @@ export function StudioApp() {
       <header className="studio-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <ForgeLogo />
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <ThemeToggle />
           {authRequired ? (
             <button
               type="button"
@@ -643,7 +645,7 @@ export function StudioApp() {
       </header>
 
       {error ? (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--danger)_25%,white)] bg-[color-mix(in_oklab,var(--danger)_8%,white)] px-4 py-2 text-sm text-danger sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color-mix(in_oklab,var(--danger)_35%,var(--line))] bg-[color-mix(in_oklab,var(--danger)_16%,var(--surface))] px-4 py-2 text-sm text-danger sm:px-5">
           <span>{error}</span>
           <button
             type="button"

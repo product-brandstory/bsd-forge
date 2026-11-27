@@ -36,7 +36,7 @@ export function Hero() {
         ].map((item) => (
           <div
             key={item.label}
-            className="rounded-2xl border border-line bg-white/55 px-4 py-3 backdrop-blur-sm"
+            className="rounded-2xl border border-line bg-surface/70 px-4 py-3 backdrop-blur-sm"
           >
             <div className="text-sm font-semibold text-ink">{item.label}</div>
             <div className="mt-1 text-sm text-ink-soft">{item.detail}</div>
