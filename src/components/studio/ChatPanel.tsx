@@ -10,7 +10,6 @@ import {
 import { formatTime, renderLiteMarkdown } from "@/lib/format";
 import type { ChatFile, ChatImage, ChatMessage, Project } from "@/lib/types";
 
-const MAX_CHAT_FILE_BYTES = 20 * 1024 * 1024;
 const MODE_STORAGE_KEY = "forge.chat.mode";
 const MODEL_STORAGE_KEY = "forge.chat.modelId";
 
@@ -193,10 +192,6 @@ function fileToBase64(file: File): Promise<string> {
 
 /** Images: optional downscale for vision. Other files: raw base64. */
 async function fileToPending(file: File): Promise<PendingAttachment> {
-  if (file.size > MAX_CHAT_FILE_BYTES) {
-    throw new Error(`${file.name} is too large (max 20MB)`);
-  }
-
   const mimeType = file.type || "application/octet-stream";
   if (!isImageMime(mimeType)) {
     const data = await fileToBase64(file);

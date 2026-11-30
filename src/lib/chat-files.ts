@@ -3,9 +3,6 @@ import path from "node:path";
 import { nanoid } from "nanoid";
 import type { ChatFile, IncomingFile } from "@/lib/types";
 
-/** ~20MB decoded — keeps JSON chat payloads workable */
-export const MAX_CHAT_FILE_BYTES = 20 * 1024 * 1024;
-
 function normalizeMime(mimeType: string) {
   return (mimeType || "application/octet-stream").toLowerCase();
 }
@@ -46,12 +43,6 @@ export function validateIncomingFiles(files: IncomingFile[]): IncomingFile[] {
       throw new Error(`File ${index + 1} is missing data`);
     }
     const data = file.data.replace(/^data:[^;]+;base64,/, "");
-    const bytes = Buffer.byteLength(data, "base64");
-    if (bytes > MAX_CHAT_FILE_BYTES) {
-      throw new Error(
-        `${file.name || `File ${index + 1}`} is too large (max 20MB)`,
-      );
-    }
     return {
       name: (file.name || `file-${index + 1}`).trim() || `file-${index + 1}`,
       mimeType: normalizeMime(file.mimeType || "application/octet-stream"),
