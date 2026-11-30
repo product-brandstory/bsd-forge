@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { agentMode } from "@/lib/agent-service";
-import { accessPasswordConfigured, isHosted } from "@/lib/hosted";
+import { authRequired } from "@/lib/auth";
+import { isHosted } from "@/lib/hosted";
 import { projectsRoot } from "@/lib/paths";
 import { studioroomMode } from "@/lib/studioroom";
 
@@ -14,7 +15,8 @@ export async function GET() {
     agentMode: agentMode(),
     studioroomMode: studioroomMode(),
     hosted: isHosted(),
-    authRequired: accessPasswordConfigured(),
+    authRequired: authRequired(),
+    saas: process.env.FORGE_SAAS !== "0" && process.env.FORGE_SAAS !== "false",
     projectsRoot: projectsRoot(),
     node: process.version,
   });

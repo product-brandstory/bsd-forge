@@ -128,21 +128,29 @@ export function looksLikeWebBuildRequest(text: string) {
 }
 
 /**
- * Explicit Studioroom / AI image generation opt-in only.
- * Examples: "use studioroom", "generate images with studioroom", "studio room hero".
- * Does NOT match plain "add an image", "hero photo", or "use unsplash".
+ * AI image generation request (Studioroom via Forge).
+ * Matches explicit Studioroom mentions AND plain "generate N images" asks.
+ * Does NOT match "add an image from unsplash" / "use this photo".
  */
 export function looksLikeStudioroomOptIn(text: string) {
   const t = (text || "").trim();
   if (!t) return false;
+  if (
+    /\bunsplash\b/i.test(t) ||
+    /\bstock\s+photo\b/i.test(t) ||
+    /\bfrom\s+(?:my|this|the)\s+(?:file|attachment|upload|photo|image)\b/i.test(t)
+  ) {
+    return false;
+  }
   return (
     /\bstudio\s*rooms?\b/i.test(t) ||
     /\buse\s+studioroom\b/i.test(t) ||
     /\bwith\s+studioroom\b/i.test(t) ||
-    /\bgenerat(?:e|ing)\s+(?:an?\s+)?(?:ai\s+)?images?\s+(?:with|via|using|from)\s+studioroom\b/i.test(
-      t,
-    ) ||
-    /\bstudioroom\s+(?:generat|image|hero|asset)/i.test(t)
+    /\bstudioroom\s+(?:generat|image|hero|asset)/i.test(t) ||
+    /\bgenerat(?:e|ing)\s+(?:\d+\s+)?(?:an?\s+)?(?:ai\s+)?images?\b/i.test(t) ||
+    /\b(?:ai|generated)\s+images?\s+for\b/i.test(t) ||
+    /\bimages?\s+(?:as\s+)?well\b/i.test(t) ||
+    /\bcreate\s+(?:\d+\s+)?(?:ai\s+)?images?\b/i.test(t)
   );
 }
 

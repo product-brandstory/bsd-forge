@@ -14,9 +14,14 @@ import {
   persistChatImages,
   validateIncomingImages,
 } from "@/lib/chat-images";
-import { isForgeChatMode } from "@/lib/chat-modes";
-import { defaultModelId } from "@/lib/models";
-import { getProject } from "@/lib/project-store";
+import { assertCanRunAgent, spendAgentCredit } from "@/lib/accounts";
+import {
+  DEFAULT_CHAT_MODE,
+  effectiveChatMode,
+  normalizeForgeChatMode,
+} from "@/lib/chat-modes";
+import { defaultModelId, modelCreditCost } from "@/lib/models";
+import { loadAccessibleProject } from "@/lib/project-access";
 import type { StreamEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -48,7 +53,9 @@ const bodySchema = z.object({
   mode: z
     .string()
     .optional()
-    .transform((v) => (isForgeChatMode(v) ? v : "agent")),
+    .transform((v) =>
+      v == null || v === "" ? DEFAULT_CHAT_MODE : normalizeForgeChatMode(v),
+    ),
   modelId: z
     .string()
     .optional()
@@ -147,10 +154,10 @@ function sseResponse(projectId: string, startedFresh: boolean) {
 /** Resume / attach to an in-flight agent run after reload or reconnect. */
 export async function GET(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return new Response(JSON.stringify({ error: "Project not found" }), {
-      status: 404,
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return new Response(JSON.stringify({ error: access.error }), {
+      status: access.status,
       headers: { "Content-Type": "application/json" },
     });
   }
@@ -176,13 +183,18 @@ export async function GET(_request: Request, context: Ctx) {
 
 export async function POST(request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return new Response(JSON.stringify({ error: "Project not found" }), {
-      status: 404,
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return new Response(JSON.stringify({ error: access.error }), {
+      status: access.status,
       headers: { "Content-Type": "application/json" },
     });
   }
+  const { project, session } = access;
+  const orgId =
+    session.user?.orgId && session.user.orgId !== "legacy"
+      ? session.user.orgId
+      : null;
 
   let json: unknown;
   try {
@@ -259,6 +271,39 @@ export async function POST(request: Request, context: Ctx) {
     );
   }
 
+  const creditCost = modelCreditCost(parsed.data.modelId);
+
+  let credits:
+    | { agentCredits: number; imageCredits: number }
+    | null = null;
+
+  if (orgId) {
+    const check = await assertCanRunAgent(orgId, creditCost);
+    if (!check.ok) {
+      return new Response(
+        JSON.stringify({ error: check.error, code: check.code }),
+        {
+          status: check.code === "limit" ? 402 : 403,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }
+    const spent = await spendAgentCredit(orgId, creditCost);
+    if (!spent.ok) {
+      return new Response(
+        JSON.stringify({ error: spent.error, code: spent.code }),
+        {
+          status: spent.code === "limit" ? 402 : 403,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }
+    credits = {
+      agentCredits: spent.agentCredits,
+      imageCredits: spent.imageCredits,
+    };
+  }
+
   const fileHint = attachmentPromptLines(savedFiles);
   const prompt = fileHint
     ? `${displayMessage}\n\n${fileHint}`
@@ -271,9 +316,25 @@ export async function POST(request: Request, context: Ctx) {
     savedImages,
     savedFiles,
     displayMessage,
-    mode: parsed.data.mode,
+    mode: effectiveChatMode(parsed.data.mode, displayMessage),
     modelId: parsed.data.modelId,
+    orgId,
   });
 
-  return sseResponse(id, true);
+  const response = sseResponse(id, true);
+  if (credits) {
+    response.headers.set(
+      "X-Forge-Agent-Credits",
+      String(credits.agentCredits),
+    );
+    response.headers.set(
+      "X-Forge-Image-Credits",
+      String(credits.imageCredits),
+    );
+    response.headers.set(
+      "Access-Control-Expose-Headers",
+      "X-Forge-Agent-Credits, X-Forge-Image-Credits",
+    );
+  }
+  return response;
 }

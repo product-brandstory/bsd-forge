@@ -1,7 +1,7 @@
 # Forge — Progress
 
 ## Current state
-Phase 1 MVP + **hosted team mode**: deploy on one server, share a link + password.
+SaaS accounts + plans on top of hosted studio.
 
 ## Done
 - Next.js 16 + Tailwind + Forge brand UI (dark blue + glass + theme toggle)
@@ -12,11 +12,15 @@ Phase 1 MVP + **hosted team mode**: deploy on one server, share a link + passwor
 - Hosted mode: `FORGE_HOSTED`, server `FORGE_PROJECTS_DIR`, team password auth
 - Studioroom: `STUDIOROOM_API_KEY` env + status/generate APIs (like Cursor key)
 - Docker + docker-compose for team deploy
-- Docs: AGENTS.md, ADRs 001–002, README deploy section
+- Docs: AGENTS.md, ADRs 001–004, README deploy section
 - Public static site URLs: `/api/projects/:id/site/*` bypasses team login (shareable previews)
+- SaaS: signup/login, Starter(20)/Pro(50)/Business(∞) projects, usage metering, `/admin`
+- Billing: pay plan → grant agent/image credits → redirect `/studio` (Stripe or local pay)
+- Studio dashboard is org-scoped per account (super admin no longer sees all projects in /studio)
 
 ## Next
-- Per-user auth / org isolation (not just shared password)
+- Stripe Checkout for plan payment
+- Postgres accounts store
 - Cloud Cursor runtime option
 - Multi-role agents per project
 - Auto-start preview after successful web builds

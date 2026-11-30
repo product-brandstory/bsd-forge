@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { FileUrlBar, type PageLink } from "@/components/studio/FileUrlBar";
 import {
+  DEFAULT_CHAT_MODE,
   FORGE_CHAT_MODES,
   type ForgeChatMode,
-  isForgeChatMode,
+  effectiveChatMode,
+  normalizeForgeChatMode,
 } from "@/lib/chat-modes";
 import { formatTime, renderLiteMarkdown } from "@/lib/format";
 import type { ChatFile, ChatImage, ChatMessage, Project } from "@/lib/types";
@@ -22,7 +24,11 @@ export type ChatSendOptions = {
   modelId: string;
 };
 
-type ModelOption = { id: string; displayName: string };
+type ModelOption = { id: string; displayName: string; creditCost?: number };
+
+function creditLabel(cost: number) {
+  return cost === 1 ? "1 credit" : `${cost} credits`;
+}
 
 function IconPaperclip() {
   return (
@@ -80,36 +86,16 @@ function ModeGlyph({ mode }: { mode: ForgeChatMode }) {
       </svg>
     );
   }
-  if (mode === "plan") {
+  if (mode === "decide") {
     return (
       <svg {...common}>
         <path
-          d="M4 4.5h8M4 8h8M4 11.5h5"
+          d="M8 2.5v4.2M8 9.3v4.2M2.5 8h4.2M9.3 8h4.2"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.45"
           strokeLinecap="round"
         />
-      </svg>
-    );
-  }
-  if (mode === "debug") {
-    return (
-      <svg {...common}>
-        <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.4" />
-        <path
-          d="M8 3v2M8 11v2M3 8h2M11 8h2M4.5 4.5l1.2 1.2M10.3 10.3l1.2 1.2M10.3 5.7l1.2-1.2M4.5 11.5l1.2-1.2"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-  if (mode === "multitask") {
-    return (
-      <svg {...common}>
-        <circle cx="6" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.4" />
-        <circle cx="10" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.4" />
+        <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.35" />
       </svg>
     );
   }
@@ -133,7 +119,12 @@ function toFileUrl(absolutePath: string) {
   return `file://${parts.join("/")}`;
 }
 
-type ToolEvent = { id: string; name: string; detail?: string };
+type ToolEvent = {
+  id: string;
+  name: string;
+  detail?: string;
+  imageUrl?: string;
+};
 
 export type PendingAttachment = {
   id: string;
@@ -274,27 +265,68 @@ export function ChatPanel({
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [chatMode, setChatMode] = useState<ForgeChatMode>("agent");
+  const [chatMode, setChatMode] = useState<ForgeChatMode>(DEFAULT_CHAT_MODE);
   const [modelId, setModelId] = useState("composer-2.5");
   const [models, setModels] = useState<ModelOption[]>([
-    { id: "composer-2.5", displayName: "Composer 2.5" },
+    { id: "composer-2.5", displayName: "Composer 2.5", creditCost: 1 },
   ]);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
+  const userPickedModeRef = useRef(false);
+  const userPickedModelRef = useRef(false);
+
+  function resolveModelId(
+    wanted: string | null | undefined,
+    list: ModelOption[],
+    fallback?: string,
+  ) {
+    if (!list.length) return wanted?.trim() || fallback || "composer-2.5";
+    const needle = (wanted || "").trim().toLowerCase();
+    if (needle) {
+      const hit = list.find((m) => m.id.toLowerCase() === needle);
+      if (hit) return hit.id;
+    }
+    if (fallback) {
+      const fb = list.find((m) => m.id.toLowerCase() === fallback.toLowerCase());
+      if (fb) return fb.id;
+    }
+    return list[0]!.id;
+  }
 
   useEffect(() => {
+    setPrefsHydrated(false);
+    userPickedModeRef.current = false;
+    userPickedModelRef.current = false;
     try {
-      const storedMode = localStorage.getItem(MODE_STORAGE_KEY);
-      if (isForgeChatMode(storedMode)) setChatMode(storedMode);
-      const storedModel = localStorage.getItem(MODEL_STORAGE_KEY);
+      const projectKey = `${MODE_STORAGE_KEY}.${project.id}`;
+      const projectMode = localStorage.getItem(projectKey);
+      const globalMode = localStorage.getItem(MODE_STORAGE_KEY);
+      const userMsgs = project.messages.filter((m) => m.role === "user").length;
+      // Prefer this project's last choice. Only default Decide on first open.
+      if (projectMode != null) {
+        setChatMode(normalizeForgeChatMode(projectMode));
+      } else if (userMsgs === 0) {
+        setChatMode(DEFAULT_CHAT_MODE);
+      } else {
+        setChatMode(normalizeForgeChatMode(globalMode));
+      }
+      const projectModel = localStorage.getItem(
+        `${MODEL_STORAGE_KEY}.${project.id}`,
+      );
+      const storedModel =
+        projectModel || localStorage.getItem(MODEL_STORAGE_KEY);
       if (storedModel) setModelId(storedModel);
     } catch {
-      // ignore
+      setChatMode(DEFAULT_CHAT_MODE);
     }
-  }, []);
+    setPrefsHydrated(true);
+    // Only re-resolve when switching projects — never on every message.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
+  }, [project.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -309,8 +341,19 @@ export function ChatPanel({
         if (cancelled || !data.models?.length) return;
         setModels(data.models);
         setModelId((prev) => {
-          if (data.models!.some((m) => m.id === prev)) return prev;
-          return data.defaultModelId || data.models![0]!.id;
+          // Never override an explicit user pick with the API default.
+          if (userPickedModelRef.current) {
+            return resolveModelId(prev, data.models!, prev);
+          }
+          const stored =
+            localStorage.getItem(`${MODEL_STORAGE_KEY}.${project.id}`) ||
+            localStorage.getItem(MODEL_STORAGE_KEY) ||
+            prev;
+          return resolveModelId(
+            stored,
+            data.models!,
+            data.defaultModelId || prev,
+          );
         });
       } catch {
         // keep fallbacks
@@ -319,23 +362,27 @@ export function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [project.id]);
 
   useEffect(() => {
+    if (!prefsHydrated) return;
     try {
       localStorage.setItem(MODE_STORAGE_KEY, chatMode);
+      localStorage.setItem(`${MODE_STORAGE_KEY}.${project.id}`, chatMode);
     } catch {
       // ignore
     }
-  }, [chatMode]);
+  }, [chatMode, project.id, prefsHydrated]);
 
   useEffect(() => {
+    if (!prefsHydrated) return;
     try {
       localStorage.setItem(MODEL_STORAGE_KEY, modelId);
+      localStorage.setItem(`${MODEL_STORAGE_KEY}.${project.id}`, modelId);
     } catch {
       // ignore
     }
-  }, [modelId]);
+  }, [modelId, project.id, prefsHydrated]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -367,16 +414,35 @@ export function ChatPanel({
     }
   }
 
-  async function submit() {
-    const value = draft.trim();
+  async function submit(override?: {
+    message?: string;
+    mode?: ForgeChatMode;
+  }) {
+    const value = (override?.message ?? draft).trim();
     if ((!value && attachments.length === 0) || busy) return;
     const payload = attachments;
+    const selected = override?.mode ?? chatMode;
+    const mode = effectiveChatMode(selected, value);
+    if (mode !== chatMode) {
+      userPickedModeRef.current = true;
+      setChatMode(mode);
+    }
     setDraft("");
     setAttachments([]);
     setAttachError(null);
     setModeOpen(false);
     setModelOpen(false);
-    await onSend(value, payload, { mode: chatMode, modelId });
+    await onSend(value, payload, { mode, modelId });
+  }
+
+  async function proceedWithAgent() {
+    if (busy) return;
+    userPickedModeRef.current = true;
+    setChatMode("agent");
+    await submit({
+      message: "proceed — implement the agreed plan",
+      mode: "agent",
+    });
   }
 
   const selectedMode =
@@ -386,8 +452,8 @@ export function ChatPanel({
     models[0] ?? { id: modelId, displayName: modelId };
 
   return (
-    <section className="flex h-full min-h-0 flex-col">
-      <header className="border-b border-line/70 px-5 py-4 sm:px-6">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      <header className="shrink-0 border-b border-line/70 px-5 py-4 sm:px-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h2 className="display truncate text-[1.55rem] tracking-tight text-ink">
@@ -431,7 +497,7 @@ export function ChatPanel({
         </div>
       </header>
 
-      <div className="studio-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 sm:px-6">
+      <div className="studio-scroll min-h-0 min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-5 py-6 sm:px-6">
         {system ? (
           <div className="studio-glass rounded-2xl border-dashed px-4 py-3 text-sm leading-relaxed text-ink-soft">
             {system.content}
@@ -466,22 +532,26 @@ export function ChatPanel({
               </div>
             ) : null}
 
-            {toolEvents.map((tool) => (
-              <div
-                key={tool.id}
-                className="rounded-xl border border-line/70 bg-surface-2 px-3 py-2 text-sm"
-              >
-                <span className="mono text-[11px] text-mint">{tool.name}</span>
-                {tool.detail ? (
-                  <span className="ml-2 text-ink-soft">{tool.detail}</span>
-                ) : null}
-              </div>
-            ))}
+            {toolEvents
+              .filter((tool) => !tool.imageUrl)
+              .map((tool) => (
+                <div
+                  key={tool.id}
+                  className="rounded-xl border border-line/70 bg-surface-2 px-3 py-2 text-sm"
+                >
+                  <span className="mono text-[11px] text-mint">{tool.name}</span>
+                  {tool.detail ? (
+                    <span className="ml-2 break-all text-ink-soft">
+                      {tool.detail}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
 
             {streamingText ? (
-              <div className="studio-glass max-w-[92%] rounded-2xl rounded-tl-md px-4 py-3.5 text-[15px] leading-7 text-ink">
+              <div className="studio-glass min-w-0 max-w-full overflow-hidden rounded-2xl rounded-tl-md px-4 py-3.5 text-[15px] leading-7 text-ink sm:max-w-[min(92%,42rem)]">
                 <div
-                  className="markdown-lite"
+                  className="markdown-lite break-words"
                   dangerouslySetInnerHTML={{
                     __html: renderLiteMarkdown(streamingText, {
                       projectId: project.id,
@@ -499,7 +569,7 @@ export function ChatPanel({
 
       <form
         ref={composerRef}
-        className="border-t border-line/70 bg-paper/40 px-4 py-4 sm:px-5"
+        className="min-w-0 shrink-0 border-t border-line/70 bg-paper/40 px-4 py-4 sm:px-5"
         onSubmit={async (e) => {
           e.preventDefault();
           await submit();
@@ -589,6 +659,25 @@ export function ChatPanel({
           <p className="mb-2 px-1 text-[11px] text-amber">{attachError}</p>
         ) : null}
 
+        {chatMode === "decide" ? (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line/70 bg-surface-2/80 px-3 py-2">
+            <p className="min-w-0 text-[12px] leading-snug text-ink-soft">
+              <span className="font-semibold text-ink">Decide:</span> answer
+              clarifying questions → review the plan → then{" "}
+              <span className="font-medium text-ink">select Agent</span> and
+              proceed to build.
+            </p>
+            <button
+              type="button"
+              className="btn btn-mint shrink-0 px-3 py-1.5 text-xs"
+              disabled={busy}
+              onClick={() => void proceedWithAgent()}
+            >
+              Select Agent & proceed
+            </button>
+          </div>
+        ) : null}
+
         <div
           className={`studio-composer flex flex-col gap-1 p-2 transition ${
             dragOver ? "border-mint bg-[color-mix(in_oklab,var(--mint)_18%,var(--surface))]" : ""
@@ -610,7 +699,13 @@ export function ChatPanel({
             className="min-h-[52px] max-h-36 w-full resize-y border-0 bg-transparent px-2.5 py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-ink-soft/70"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Message your agent…"
+            placeholder={
+              chatMode === "decide"
+                ? "Describe what you want — Decide asks questions, then you select Agent & proceed…"
+                : chatMode === "ask"
+                  ? "Ask a question…"
+                  : "Message your agent — or type proceed to build the agreed plan…"
+            }
             disabled={busy}
             onPaste={async (e) => {
               const items = Array.from(e.clipboardData.items);
@@ -633,7 +728,7 @@ export function ChatPanel({
             }}
           />
 
-          <div className="flex items-center gap-1.5 px-1 pb-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 pb-0.5">
             <button
               type="button"
               className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-soft transition hover:bg-surface-2 hover:text-ink disabled:opacity-40"
@@ -645,10 +740,10 @@ export function ChatPanel({
               <IconPaperclip />
             </button>
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
-                className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-ink transition hover:bg-surface-2"
+                className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-ink transition hover:bg-surface-2"
                 aria-haspopup="listbox"
                 aria-expanded={modeOpen}
                 disabled={busy}
@@ -680,6 +775,7 @@ export function ChatPanel({
                             : "text-ink-soft hover:bg-surface-2 hover:text-ink"
                         }`}
                         onClick={() => {
+                          userPickedModeRef.current = true;
                           setChatMode(mode.id);
                           setModeOpen(false);
                         }}
@@ -705,10 +801,10 @@ export function ChatPanel({
               ) : null}
             </div>
 
-            <div className="relative min-w-0">
+            <div className="relative min-w-0 max-w-[min(100%,11rem)] shrink">
               <button
                 type="button"
-                className="flex h-8 max-w-[160px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-ink transition hover:bg-surface-2"
+                className="flex h-8 w-full max-w-full items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-ink transition hover:bg-surface-2"
                 aria-haspopup="listbox"
                 aria-expanded={modelOpen}
                 disabled={busy}
@@ -717,16 +813,19 @@ export function ChatPanel({
                   setModeOpen(false);
                 }}
               >
-                <span className="truncate">{selectedModel.displayName}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {selectedModel.displayName}
+                </span>
                 <IconChevron />
               </button>
               {modelOpen ? (
                 <div
                   role="listbox"
-                  className="absolute bottom-[calc(100%+6px)] left-0 z-30 max-h-64 min-w-[220px] overflow-y-auto rounded-xl border border-line bg-surface py-1 shadow-[0_16px_40px_rgba(0,0,0,0.28)]"
+                  className="absolute bottom-[calc(100%+6px)] left-0 z-30 max-h-64 min-w-[260px] overflow-y-auto rounded-xl border border-line bg-surface py-1 shadow-[0_16px_40px_rgba(0,0,0,0.28)]"
                 >
                   {models.map((model) => {
                     const active = model.id === modelId;
+                    const cost = model.creditCost ?? 1;
                     return (
                       <button
                         key={model.id}
@@ -739,12 +838,18 @@ export function ChatPanel({
                             : "text-ink-soft hover:bg-surface-2 hover:text-ink"
                         }`}
                         onClick={() => {
+                          userPickedModelRef.current = true;
                           setModelId(model.id);
                           setModelOpen(false);
                         }}
                       >
-                        <span className="flex-1 truncate font-medium text-ink">
-                          {model.displayName}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-ink">
+                            {model.displayName}
+                          </span>
+                          <span className="block text-[11px] text-ink-soft">
+                            {creditLabel(cost)} / send
+                          </span>
                         </span>
                         {active ? (
                           <span className="text-mint" aria-hidden>
@@ -758,7 +863,14 @@ export function ChatPanel({
               ) : null}
             </div>
 
-            <div className="ml-auto flex items-center gap-1.5">
+            <span
+              className="studio-chip shrink-0 whitespace-nowrap px-2 py-1 text-[10px]"
+              title="Agent credits charged for this model per send"
+            >
+              {creditLabel(selectedModel.creditCost ?? 1)}
+            </span>
+
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {busy ? (
                 <button
                   type="button"
@@ -798,9 +910,11 @@ function MessageBubble({
 }) {
   const isUser = message.role === "user";
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <div
+      className={`flex min-w-0 ${isUser ? "justify-end" : "justify-start"}`}
+    >
       <div
-        className={`max-w-[min(92%,42rem)] px-4 py-3 text-[15px] leading-7 ${
+        className={`min-w-0 max-w-full overflow-hidden px-4 py-3 text-[15px] leading-7 sm:max-w-[min(92%,42rem)] ${
           isUser
             ? "msg-user rounded-2xl rounded-br-md bg-mint text-[var(--on-accent)] shadow-[0_10px_28px_color-mix(in_oklab,var(--mint)_28%,transparent)]"
             : "studio-glass rounded-2xl rounded-tl-md text-ink shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
@@ -847,7 +961,7 @@ function MessageBubble({
         ) : null}
 
         <div
-          className="markdown-lite"
+          className="markdown-lite break-words"
           dangerouslySetInnerHTML={{
             __html: renderLiteMarkdown(message.content, {
               projectId,

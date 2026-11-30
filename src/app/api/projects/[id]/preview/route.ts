@@ -4,7 +4,7 @@ import {
   startPreview,
   stopPreview,
 } from "@/lib/preview-runner";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,18 +14,18 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
   return NextResponse.json({ preview: getPreviewState(id) });
 }
 
 export async function POST(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
   const preview = await startPreview(id);
@@ -37,9 +37,9 @@ export async function POST(_request: Request, context: Ctx) {
 
 export async function DELETE(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
   const preview = await stopPreview(id);
   return NextResponse.json({ preview });

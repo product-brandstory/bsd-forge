@@ -33,6 +33,18 @@ export async function listProjects(): Promise<Project[]> {
   return store.projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+export async function listProjectsForOrg(orgId: string): Promise<Project[]> {
+  const store = await readStore();
+  return store.projects
+    .filter((p) => p.orgId === orgId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function countProjectsForOrg(orgId: string): Promise<number> {
+  const store = await readStore();
+  return store.projects.filter((p) => p.orgId === orgId).length;
+}
+
 export async function getProject(id: string): Promise<Project | null> {
   const store = await readStore();
   return store.projects.find((p) => p.id === id) ?? null;
@@ -41,6 +53,8 @@ export async function getProject(id: string): Promise<Project | null> {
 export async function createProject(input: {
   name: string;
   description?: string;
+  orgId?: string;
+  createdByUserId?: string;
 }): Promise<Project> {
   const id = nanoid(12);
   const now = new Date().toISOString();
@@ -64,6 +78,8 @@ Chat with your project agent to create and edit files here.
     workspacePath,
     createdAt: now,
     updatedAt: now,
+    orgId: input.orgId,
+    createdByUserId: input.createdByUserId,
     messages: [
       {
         id: nanoid(10),

@@ -1,5 +1,5 @@
 import { zipDownloadName, zipWorkspace } from "@/lib/zip-workspace";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,13 +8,14 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return new Response(JSON.stringify({ error: "Project not found" }), {
-      status: 404,
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return new Response(JSON.stringify({ error: access.error }), {
+      status: access.status,
       headers: { "Content-Type": "application/json" },
     });
   }
+  const { project } = access;
 
   try {
     const zip = await zipWorkspace(project.workspacePath);

@@ -272,6 +272,11 @@ export function WorkspacePanel({
     ? workspacePath.split("/").filter(Boolean).slice(-2).join("/")
     : null;
 
+  const selectedIsImage = Boolean(
+    selectedPath &&
+      /\.(jpe?g|png|webp|gif|svg|avif|bmp)$/i.test(selectedPath),
+  );
+
   const iframeSrc =
     previewMode === "server" && preview?.status === "running" && preview.url
       ? preview.url
@@ -376,7 +381,7 @@ export function WorkspacePanel({
                     />
                   </div>
                   {selectedPath && fileContent !== null ? (
-                    <div className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-t border-line/70 bg-surface/50">
+                    <div className="flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-line/70 bg-surface/50">
                       <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
                         <span className="mono truncate text-xs text-ink-soft">
                           {selectedPath}
@@ -389,7 +394,7 @@ export function WorkspacePanel({
                           Close
                         </button>
                       </div>
-                      {selectedFileUrl ? (
+                      {selectedFileUrl && !selectedIsImage ? (
                         <div className="shrink-0 px-3 pb-2">
                           <FileUrlBar
                             projectId={projectId}
@@ -400,9 +405,38 @@ export function WorkspacePanel({
                           />
                         </div>
                       ) : null}
-                      <pre className="studio-scroll min-h-0 flex-1 overflow-auto px-4 pb-4 text-[12px] leading-relaxed text-ink-soft">
-                        {fileContent}
-                      </pre>
+                      {selectedIsImage && selectedFileUrl ? (
+                        <div className="studio-scroll min-h-0 flex-1 overflow-auto px-3 pb-3">
+                          <a
+                            href={selectedFileUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block overflow-hidden rounded-xl border border-line/70 bg-surface-2"
+                            title="Open full image"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={selectedFileUrl}
+                              alt={selectedPath}
+                              className="max-h-52 w-full object-contain"
+                            />
+                          </a>
+                          <div className="mt-2 flex items-center gap-2">
+                            <a
+                              href={selectedFileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="studio-chip studio-chip-strong"
+                            >
+                              Open ↗
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <pre className="studio-scroll min-h-0 flex-1 overflow-auto px-4 pb-4 text-[12px] leading-relaxed text-ink-soft">
+                          {fileContent}
+                        </pre>
+                      )}
                     </div>
                   ) : null}
                 </>
@@ -413,7 +447,7 @@ export function WorkspacePanel({
                   </div>
                   <pre
                     ref={termRef}
-                    className="studio-term studio-scroll min-h-0 flex-1 overflow-auto px-4 py-3.5 font-mono text-[11px] leading-relaxed"
+                    className="studio-term studio-scroll min-h-0 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-4 py-3.5 font-mono text-[11px] leading-relaxed"
                   >
                     {activityLines.length
                       ? activityLines.join("\n")

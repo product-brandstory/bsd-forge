@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { assertInsideWorkspace } from "@/lib/paths";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,10 +34,11 @@ const MIME: Record<string, string> = {
 
 export async function GET(request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return new Response("Not found", { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return new Response(access.error, { status: access.status });
   }
+  const { project } = access;
 
   const filePath = new URL(request.url).searchParams.get("path");
   if (!filePath) {

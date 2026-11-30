@@ -1,5 +1,5 @@
 import { getPreviewInternal } from "@/lib/preview-runner";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,9 +12,9 @@ type Ctx = { params: Promise<{ id: string; path?: string[] }> };
  */
 export async function GET(request: Request, context: Ctx) {
   const { id, path: parts } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return new Response("Not found", { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return new Response(access.error, { status: access.status });
   }
 
   const internal = getPreviewInternal(id);

@@ -15,6 +15,7 @@ export type ChatRunStatus = "running" | "done" | "error" | "cancelled";
 export type ChatRunSnapshot = {
   runId: string;
   projectId: string;
+  orgId: string | null;
   status: ChatRunStatus;
   startedAt: number;
   finishedAt: number | null;
@@ -27,6 +28,7 @@ type Listener = (event: StreamEvent) => void;
 type ChatRun = {
   runId: string;
   projectId: string;
+  orgId: string | null;
   status: ChatRunStatus;
   startedAt: number;
   finishedAt: number | null;
@@ -51,12 +53,42 @@ function snapshot(run: ChatRun): ChatRunSnapshot {
   return {
     runId: run.runId,
     projectId: run.projectId,
+    orgId: run.orgId,
     status: run.status,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
     eventCount: run.events.length,
     error: run.error,
   };
+}
+
+/**
+ * Agent shell calls (no browser cookie) authenticate Studioroom generate
+ * with the active run id for this project.
+ */
+export function resolveChatRunOrg(
+  projectId: string,
+  runId: string,
+): { ok: true; orgId: string | null; runId: string } | { ok: false } {
+  const run = runs.get(projectId);
+  if (!run || run.status !== "running" || run.runId !== runId) {
+    return { ok: false };
+  }
+  return { ok: true, orgId: run.orgId, runId: run.runId };
+}
+
+/** Push a live event into an active run (e.g. Studioroom image ready). */
+export function pushChatRunEvent(
+  projectId: string,
+  runId: string,
+  event: StreamEvent,
+): boolean {
+  const run = runs.get(projectId);
+  if (!run || run.status !== "running" || run.runId !== runId) {
+    return false;
+  }
+  emit(run, event);
+  return true;
 }
 
 function emit(run: ChatRun, event: StreamEvent) {
@@ -152,6 +184,7 @@ export type StartChatRunInput = {
   displayMessage: string;
   mode: ForgeChatMode;
   modelId: string;
+  orgId?: string | null;
 };
 
 /**
@@ -175,6 +208,7 @@ export async function startChatRun(
   const run: ChatRun = {
     runId,
     projectId: input.project.id,
+    orgId: input.orgId ?? input.project.orgId ?? null,
     status: "running",
     startedAt: Date.now(),
     finishedAt: null,
@@ -216,6 +250,7 @@ export async function startChatRun(
           displayMessage: input.displayMessage,
           mode: input.mode,
           modelId: input.modelId,
+          forgeRunId: runId,
         },
       );
       const current = runs.get(input.project.id);

@@ -56,6 +56,9 @@ export type Project = {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  /** Owning customer workspace (SaaS). Missing on legacy projects. */
+  orgId?: string;
+  createdByUserId?: string;
 };
 
 export type FileNode = {
@@ -71,6 +74,14 @@ export type StreamEvent =
   | { type: "thinking"; text: string }
   | { type: "tool"; name: string; detail?: string; status?: string }
   | { type: "terminal"; line: string }
+  | {
+      type: "image";
+      path: string;
+      /** Studio URL to preview the generated asset */
+      url: string;
+      prompt?: string;
+      imageCredits?: number;
+    }
   | { type: "heartbeat"; t: number }
   | { type: "done"; projectId: string }
   | { type: "error"; message: string; recoverable?: boolean };

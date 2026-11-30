@@ -6,16 +6,23 @@ import {
   type ChatSendOptions,
   type PendingAttachment,
 } from "@/components/studio/ChatPanel";
+import { AccountMenu } from "@/components/studio/AccountMenu";
 import { CreateProjectModal } from "@/components/studio/CreateProjectModal";
+import { EditProjectModal } from "@/components/studio/EditProjectModal";
 import { ForgeLogo } from "@/components/studio/ForgeLogo";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProjectListItem } from "@/components/studio/ProjectListItem";
 import {
   WorkspacePanel,
   type WorkspaceTab,
 } from "@/components/studio/WorkspacePanel";
 import type { FileNode, Project, StreamEvent } from "@/lib/types";
 
-type ToolEvent = { id: string; name: string; detail?: string };
+type ToolEvent = {
+  id: string;
+  name: string;
+  detail?: string;
+  imageUrl?: string;
+};
 
 export function StudioApp() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -23,11 +30,23 @@ export function StudioApp() {
   const [agentMode, setAgentMode] = useState<"live" | "demo">("demo");
   const [hosted, setHosted] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [accountName, setAccountName] = useState("Account");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [planLabel, setPlanLabel] = useState<string | null>(null);
+  const [creditsLabel, setCreditsLabel] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   /** Projects with an in-flight chat — each is independent. */
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const [toast, setToast] = useState<{
+    id: number;
+    title: string;
+    body: string;
+  } | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [streamingText, setStreamingText] = useState("");
   const [toolEvents, setToolEvents] = useState<ToolEvent[]>([]);
@@ -50,6 +69,7 @@ export function StudioApp() {
   /** True only when the user hit Stop — tab close must not cancel the agent. */
   const userCancelRef = useRef(new Set<string>());
   const selectedIdRef = useRef<string | null>(null);
+  const projectsRef = useRef<Project[]>([]);
   const streamCacheRef = useRef(
     new Map<
       string,
@@ -70,15 +90,64 @@ export function StudioApp() {
   const busy = Boolean(selectedId && busyIds.has(selectedId));
 
   selectedIdRef.current = selectedId;
+  projectsRef.current = projects;
+
+  function showToast(title: string, body: string) {
+    const id = Date.now();
+    setToast({ id, title, body });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 4200);
+  }
 
   function markBusy(projectId: string, on: boolean) {
     setBusyIds((prev) => {
+      const wasBusy = prev.has(projectId);
       const next = new Set(prev);
       if (on) next.add(projectId);
       else next.delete(projectId);
+      if (wasBusy && !on && !userCancelRef.current.has(projectId)) {
+        const name =
+          projectsRef.current.find((p) => p.id === projectId)?.name ||
+          "Project";
+        queueMicrotask(() => {
+          showToast(
+            "Agent finished",
+            `${name} is ready for your next message.`,
+          );
+        });
+      }
       return next;
     });
   }
+
+  const applyCredits = useCallback((agent: number, image: number) => {
+    setCreditsLabel(`${agent} agent · ${image} image`);
+  }, []);
+
+  const applyCreditsFromResponse = useCallback(
+    (res: Response) => {
+      const agent = res.headers.get("X-Forge-Agent-Credits");
+      const image = res.headers.get("X-Forge-Image-Credits");
+      if (agent != null && image != null) {
+        applyCredits(Number(agent) || 0, Number(image) || 0);
+        return true;
+      }
+      return false;
+    },
+    [applyCredits],
+  );
+
+  const refreshCredits = useCallback(async () => {
+    const res = await fetch("/api/auth/me");
+    if (!res.ok) return;
+    const me = (await res.json()) as {
+      credits?: { agent?: number; image?: number } | null;
+    };
+    if (me.credits) {
+      applyCredits(me.credits.agent ?? 0, me.credits.image ?? 0);
+    }
+  }, [applyCredits]);
 
   const refreshProjects = useCallback(async () => {
     const res = await fetch("/api/projects");
@@ -109,8 +178,9 @@ export function StudioApp() {
     let cancelled = false;
     (async () => {
       try {
-        const [healthRes, list] = await Promise.all([
+        const [healthRes, meRes, list] = await Promise.all([
           fetch("/api/health"),
+          fetch("/api/auth/me"),
           refreshProjects(),
         ]);
         if (cancelled) return;
@@ -123,6 +193,25 @@ export function StudioApp() {
           if (health.agentMode) setAgentMode(health.agentMode);
           setHosted(Boolean(health.hosted));
           setAuthRequired(Boolean(health.authRequired));
+        }
+        if (meRes.ok) {
+          const me = (await meRes.json()) as {
+            needsPlan?: boolean;
+            user?: { role?: string; email?: string; name?: string };
+            plan?: { name?: string } | null;
+            credits?: { agent?: number; image?: number } | null;
+          };
+          if (me.needsPlan && me.user?.role !== "super_admin") {
+            window.location.href = "/plans";
+            return;
+          }
+          setIsSuperAdmin(me.user?.role === "super_admin");
+          setAccountName(me.user?.name || me.user?.email || "Account");
+          setAccountEmail(me.user?.email || "");
+          setPlanLabel(me.plan?.name ?? null);
+          if (me.credits) {
+            applyCredits(me.credits.agent ?? 0, me.credits.image ?? 0);
+          }
         }
         if (list.length) {
           setSelectedId((current) => current ?? list[0].id);
@@ -264,6 +353,7 @@ export function StudioApp() {
             const list = await refreshProjects();
             const fresh = list.find((p) => p.id === projectId);
             if (fresh && fresh.messages.length > priorMsgCount) {
+              void refreshCredits();
               cacheStream(projectId, {
                 status: null,
                 text: "",
@@ -348,8 +438,34 @@ export function StudioApp() {
           ];
           cacheStream(projectId, { activity: liveActivity });
         } else if (event.type === "terminal") {
-          liveActivity = [...liveActivity, event.line];
+          const line =
+            event.line.length > 420
+              ? `${event.line.slice(0, 420)}…`
+              : event.line;
+          liveActivity = [...liveActivity, line];
           cacheStream(projectId, { activity: liveActivity });
+        } else if (event.type === "image") {
+          liveTools = [
+            ...liveTools,
+            {
+              id: `${Date.now()}-img-${liveTools.length}`,
+              name: "studioroom",
+              detail: event.path,
+              imageUrl: event.url,
+            },
+          ];
+          liveActivity = [
+            ...liveActivity,
+            `▶ image ready · ${event.path}`,
+          ];
+          cacheStream(projectId, {
+            tools: liveTools,
+            activity: liveActivity,
+          });
+          if (typeof event.imageCredits === "number") {
+            // Keep agent count; refresh full balance from me when unknown
+            void refreshCredits();
+          }
         } else if (event.type === "tool") {
           liveTools = [
             ...liveTools,
@@ -359,10 +475,13 @@ export function StudioApp() {
               detail: event.detail,
             },
           ];
-          liveActivity = [
-            ...liveActivity,
-            `[${event.name}${event.status ? `:${event.status}` : ""}] ${event.detail ?? ""}`.trim(),
-          ];
+          {
+            const detail = (event.detail ?? "").slice(0, 280);
+            liveActivity = [
+              ...liveActivity,
+              `[${event.name}${event.status ? `:${event.status}` : ""}] ${detail}`.trim(),
+            ];
+          }
           cacheStream(projectId, {
             tools: liveTools,
             activity: liveActivity,
@@ -386,6 +505,7 @@ export function StudioApp() {
           }
         } else if (event.type === "done") {
           finishedCleanly = true;
+          void refreshCredits();
           const list = await refreshProjects();
           const fresh = list.find((p) => p.id === event.projectId);
           if (fresh) {
@@ -484,6 +604,18 @@ export function StudioApp() {
     if (!selectedId) return;
     setDockTab("files");
     setSelectedPath(path);
+    const isImage = /\.(jpe?g|png|webp|gif|svg|avif|bmp)$/i.test(path);
+    if (isImage) {
+      // Preview via site API — don't load binary as text into chat/files pane
+      setFileContent("");
+      setSelectedFileUrl(
+        `/api/projects/${selectedId}/site/${path
+          .split("/")
+          .map((p) => encodeURIComponent(p))
+          .join("/")}`,
+      );
+      return;
+    }
     const res = await fetch(
       `/api/projects/${selectedId}/files?path=${encodeURIComponent(path)}`,
     );
@@ -518,6 +650,37 @@ export function StudioApp() {
       setError(err instanceof Error ? err.message : "Create failed");
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleUpdateProject(input: {
+    name: string;
+    description: string;
+  }) {
+    if (!editingProject) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${editingProject.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        project?: Project;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.project) {
+        throw new Error(data?.error || "Update failed");
+      }
+      setProjects((prev) =>
+        prev.map((p) => (p.id === data.project!.id ? data.project! : p)),
+      );
+      setEditingProject(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -563,7 +726,7 @@ export function StudioApp() {
   async function handleSend(
     message: string,
     attachments: PendingAttachment[] = [],
-    options: ChatSendOptions = { mode: "agent", modelId: "composer-2.5" },
+    options: ChatSendOptions = { mode: "decide", modelId: "composer-2.5" },
   ) {
     if (!selected) return;
     if (!message.trim() && attachments.length === 0) return;
@@ -679,6 +842,10 @@ export function StudioApp() {
         throw new Error(data?.error || `Chat failed (${res.status})`);
       }
 
+      if (!applyCreditsFromResponse(res)) {
+        void refreshCredits();
+      }
+
       const result = await consumeChatStream(projectId, res, {
         gotAssistant: false,
         liveText: "",
@@ -739,6 +906,7 @@ export function StudioApp() {
         });
       }
     } finally {
+      void refreshCredits();
       if (abortByProjectRef.current.get(projectId) === controller) {
         abortByProjectRef.current.delete(projectId);
       }
@@ -759,30 +927,54 @@ export function StudioApp() {
   }
 
   return (
-    <div className="studio-shell flex h-dvh min-h-0 flex-col overflow-hidden">
-      <header className="studio-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-5">
-        <ForgeLogo />
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ThemeToggle />
-          {authRequired ? (
-            <button
-              type="button"
-              className="studio-chip"
-              onClick={async () => {
-                await fetch("/api/auth/logout", { method: "POST" });
-                window.location.href = "/login";
-              }}
-            >
-              Sign out
-            </button>
-          ) : null}
+    <div className="studio-shell flex h-dvh min-h-0 flex-col overflow-x-hidden overflow-y-hidden">
+      {toast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="studio-toast"
+        >
+          <div className="studio-toast-title">{toast.title}</div>
+          <div className="studio-toast-body">{toast.body}</div>
           <button
             type="button"
-            className="btn btn-mint px-3.5 py-2 text-sm"
-            onClick={() => setModalOpen(true)}
+            className="studio-toast-close"
+            aria-label="Dismiss"
+            onClick={() => setToast(null)}
           >
-            New project
+            ×
           </button>
+        </div>
+      ) : null}
+      <header className="studio-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <ForgeLogo />
+        <div className="flex items-center justify-end gap-2 sm:gap-3">
+          {planLabel ? (
+            <a
+              href="/plans"
+              className="studio-chip hidden sm:inline-flex"
+              title="Change plan"
+            >
+              {planLabel}
+            </a>
+          ) : null}
+          {creditsLabel ? (
+            <span
+              className="studio-chip hidden md:inline-flex"
+              title="Remaining plan credits"
+            >
+              Credits: {creditsLabel}
+            </span>
+          ) : null}
+          {authRequired && accountEmail ? (
+            <AccountMenu
+              name={accountName}
+              email={accountEmail}
+              isSuperAdmin={isSuperAdmin}
+              planLabel={planLabel}
+              creditsLabel={creditsLabel}
+            />
+          ) : null}
         </div>
       </header>
 
@@ -799,11 +991,18 @@ export function StudioApp() {
         </div>
       ) : null}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1">
-        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="flex min-h-0 w-full flex-1">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="studio-projects hidden min-h-0 border-r border-[color-mix(in_oklab,white_8%,transparent)] lg:flex lg:flex-col">
           <div className="flex min-h-0 flex-1 flex-col px-3 py-4">
-            <div className="studio-projects-label px-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
+            <button
+              type="button"
+              className="btn btn-mint w-full px-3.5 py-2 text-sm"
+              onClick={() => setModalOpen(true)}
+            >
+              New project
+            </button>
+            <div className="studio-projects-label mt-4 px-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
               Projects
             </div>
             {loading ? (
@@ -814,62 +1013,26 @@ export function StudioApp() {
               </div>
             ) : (
               <ul className="studio-scroll mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto">
-                {projects.map((project) => {
-                  const active = project.id === selectedId;
-                  return (
-                    <li key={project.id} className="group relative">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(project.id)}
-                        className={
-                          active
-                            ? "studio-projects-item studio-projects-active"
-                            : "studio-projects-item"
-                        }
-                      >
-                        <div className="studio-projects-name">{project.name}</div>
-                        <div className="studio-projects-meta">
-                          {project.description || "Untitled brief"}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        title={`Delete ${project.name}`}
-                        aria-label={`Delete ${project.name}`}
-                        className="studio-projects-delete absolute right-1.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg opacity-0 transition group-hover:opacity-100 focus:opacity-100"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDelete(project);
-                        }}
-                      >
-                        <svg
-                          width="14"
-                          height="14"
-                          viewBox="0 0 14 14"
-                          fill="none"
-                          aria-hidden
-                        >
-                          <path
-                            d="M2.5 3.5h9M5.5 3.5V2.5h3v1M4 3.5l.5 8h5l.5-8"
-                            stroke="currentColor"
-                            strokeWidth="1.3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </button>
-                    </li>
-                  );
-                })}
+                {projects.map((project) => (
+                  <ProjectListItem
+                    key={project.id}
+                    project={project}
+                    active={project.id === selectedId}
+                    busy={busyIds.has(project.id)}
+                    onSelect={() => setSelectedId(project.id)}
+                    onEdit={() => setEditingProject(project)}
+                    onDelete={() => void handleDelete(project)}
+                  />
+                ))}
               </ul>
             )}
           </div>
         </aside>
 
         {/* Mobile project picker */}
-        <div className="border-b border-line/70 bg-surface/60 px-3 py-2 lg:hidden">
+        <div className="flex items-center gap-2 border-b border-line/70 bg-surface/60 px-3 py-2 lg:hidden">
           <select
-            className="field py-2 text-sm"
+            className="field min-w-0 flex-1 py-2 text-sm"
             value={selectedId ?? ""}
             onChange={(e) => setSelectedId(e.target.value || null)}
           >
@@ -880,9 +1043,16 @@ export function StudioApp() {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="btn btn-mint shrink-0 px-3 py-2 text-sm"
+            onClick={() => setModalOpen(true)}
+          >
+            New
+          </button>
         </div>
 
-        <main className="studio-main min-h-0 border-b border-line/70 lg:border-b-0">
+        <main className="studio-main min-h-0 min-w-0 overflow-hidden border-b border-line/70 lg:border-b-0">
           {selected ? (
             <ChatPanel
               project={selected}
@@ -953,6 +1123,13 @@ export function StudioApp() {
         busy={creating}
         onClose={() => setModalOpen(false)}
         onCreate={handleCreate}
+      />
+      <EditProjectModal
+        open={Boolean(editingProject)}
+        project={editingProject}
+        busy={savingEdit}
+        onClose={() => setEditingProject(null)}
+        onSave={handleUpdateProject}
       />
     </div>
   );

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { assertInsideWorkspace, toFileUrl } from "@/lib/paths";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,10 +17,11 @@ const bodySchema = z.object({
 
 export async function POST(request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
+  const { project } = access;
 
   let json: unknown = {};
   try {

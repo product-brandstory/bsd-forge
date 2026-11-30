@@ -1,28 +1,35 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
-
-function credentialsConfigured() {
-  return Boolean(process.env.FORGE_ACCESS_PASSWORD?.trim());
-}
+import { SESSION_COOKIE, authRequired, verifySessionToken } from "@/lib/auth";
 
 export async function middleware(request: NextRequest) {
-  if (!credentialsConfigured()) {
-    return NextResponse.next();
-  }
-
   const { pathname } = request.nextUrl;
 
+  // Agent shell can generate Studioroom images with X-Forge-Run-Id (no cookie).
+  const isStudioroomGenerate =
+    request.method === "POST" &&
+    /^\/api\/projects\/[^/]+\/studioroom\/generate$/.test(pathname) &&
+    Boolean(request.headers.get("x-forge-run-id")?.trim());
+
   // Public assets + auth endpoints + health + shareable static site previews
-  // Site URLs are meant to open anywhere (copy/paste) without studio login.
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||
     pathname === "/api/health" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/logout" ||
+    pathname === "/api/auth/signup" ||
+    pathname === "/api/plans" ||
     pathname === "/login" ||
+    pathname === "/signup" ||
+    pathname === "/pricing" ||
+    pathname === "/" ||
+    isStudioroomGenerate ||
     /^\/api\/projects\/[^/]+\/site(\/|$)/.test(pathname)
   ) {
+    return NextResponse.next();
+  }
+
+  if (!authRequired()) {
     return NextResponse.next();
   }
 

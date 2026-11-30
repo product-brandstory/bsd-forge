@@ -9,11 +9,20 @@ export function SiteHeader() {
 
       <nav className="flex items-center gap-2 sm:gap-3">
         <ThemeToggle />
+        <Link
+          href="/pricing"
+          className="btn btn-ghost hidden sm:inline-flex px-4 py-2 text-sm"
+        >
+          Pricing
+        </Link>
         <a href="#how" className="btn btn-ghost hidden sm:inline-flex px-4 py-2 text-sm">
           How it works
         </a>
-        <Link href="/studio" className="btn btn-primary px-5 py-2.5 text-sm">
-          Open studio
+        <Link href="/login" className="btn btn-ghost px-4 py-2 text-sm">
+          Sign in
+        </Link>
+        <Link href="/signup" className="btn btn-primary px-5 py-2.5 text-sm">
+          Get started
         </Link>
       </nav>
     </header>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cancelChatRun } from "@/lib/chat-runs";
-import { getProject } from "@/lib/project-store";
+import { loadAccessibleProject } from "@/lib/project-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,9 +9,9 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(_request: Request, context: Ctx) {
   const { id } = await context.params;
-  const project = await getProject(id);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = await loadAccessibleProject(id);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
   const cancelled = await cancelChatRun(id);

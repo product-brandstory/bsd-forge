@@ -203,15 +203,24 @@ Add \`CURSOR_API_KEY\` to \`.env.local\` and restart. The same project will use 
   return full;
 }
 
+function forgePublicOrigin() {
+  return (
+    process.env.FORGE_PUBLIC_ORIGIN?.trim().replace(/\/$/, "") ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/, "") ||
+    "http://127.0.0.1:3000"
+  );
+}
+
 async function runLiveAgent(
   project: Project,
   prompt: string,
   emit: (event: StreamEvent) => void,
   images: IncomingImage[] = [],
-  options?: { mode?: ForgeChatMode; modelId?: string },
+  options?: { mode?: ForgeChatMode; modelId?: string; forgeRunId?: string },
 ): Promise<{ text: string; agentId: string }> {
-  const chatMode: ForgeChatMode = options?.mode ?? "agent";
+  const chatMode: ForgeChatMode = options?.mode ?? "decide";
   const modelId = options?.modelId;
+  const forgeRunId = options?.forgeRunId;
   const { CursorAgentError } = await import("@cursor/sdk");
 
   emit({ type: "status", status: "agent-starting" });
@@ -262,17 +271,32 @@ async function runLiveAgent(
   const motionsitesBrief = wantsMotionsites ? motionsitesAgentBrief() : "";
   const indiaBrief = wantsContentGuardrails ? indiaGuardrailsBrief() : "";
 
+  const generateScript = path.join(
+    process.cwd(),
+    "scripts",
+    "forge-generate-image.mjs",
+  );
   const studioroomHint = wantsStudioroom
     ? studioroomConfigured()
       ? [
-          "Studioroom OPT-IN this turn — the user explicitly asked for Studioroom / AI image generation.",
-          `POST JSON {\"prompt\":\"...\",\"filename\":\"optional.jpg\"} to /api/projects/${project.id}/studioroom/generate`,
-          "Save under studioroom/images/ and reference those local files.",
+          "AI IMAGE GENERATION OPT-IN — user asked for generated images.",
+          "CRITICAL: Do NOT call Studioroom MCP, curl app.studioroom.ai, or use STUDIOROOM_API_KEY yourself.",
+          "That bypasses Forge metering — images will not show as billed in the studio.",
+          forgeRunId
+            ? [
+                "For EACH image, run this exact shell command (one image per call):",
+                `node "${generateScript}" --project ${project.id} --run ${forgeRunId} --origin ${forgePublicOrigin()} --prompt "YOUR PROMPT" --filename "assets/sections/name.jpg"`,
+                "Or equivalent curl:",
+                `curl -sS -X POST '${forgePublicOrigin()}/api/projects/${project.id}/studioroom/generate' -H 'Content-Type: application/json' -H 'X-Forge-Run-Id: ${forgeRunId}' -d '{"prompt":"...","filename":"assets/sections/name.jpg"}'`,
+                "Use the JSON `path` from the response in your HTML <img src>.",
+                "Wait for each call to succeed before the next. Each success spends 1 image credit and appears in the Forge chat.",
+              ].join(" ")
+            : `POST JSON {\"prompt\":\"...\",\"filename\":\"assets/sections/name.jpg\"} to ${forgePublicOrigin()}/api/projects/${project.id}/studioroom/generate (session required).`,
         ].join(" ")
-      : "User asked for Studioroom images, but STUDIOROOM_API_KEY is not set — use CSS/SVG/placeholders and tell them to add the key."
+      : "User asked for AI images, but STUDIOROOM_API_KEY is not set — use CSS/SVG/placeholders and tell them to add the key."
     : [
-        "Do NOT call Studioroom or generate AI images unless the user explicitly asks (e.g. \"use studioroom\", \"generate with studioroom\").",
-        "For visuals prefer CSS/SVG, existing project assets, or links the user provided — never auto-generate via Studioroom.",
+        "Do NOT generate AI images unless the user asks to generate/create images (or names Studioroom).",
+        "For visuals prefer CSS/SVG, existing assets, or user-provided links.",
       ].join(" ");
 
   const systemHint = [
@@ -488,12 +512,14 @@ export async function runProjectChat(
     displayMessage?: string;
     mode?: ForgeChatMode;
     modelId?: string;
+    forgeRunId?: string;
   },
 ): Promise<Project> {
   const images = options?.images ?? [];
   const savedFiles = options?.savedFiles ?? [];
-  const chatMode = options?.mode ?? "agent";
+  const chatMode = options?.mode ?? "decide";
   const modelId = options?.modelId;
+  const forgeRunId = options?.forgeRunId;
   const userMessage = {
     id: nanoid(10),
     role: "user" as const,
@@ -552,6 +578,7 @@ export async function runProjectChat(
       const live = await runLiveAgent(project, prompt, emit, images, {
         mode: chatMode,
         modelId,
+        forgeRunId,
       });
       assistantText = live.text;
     }

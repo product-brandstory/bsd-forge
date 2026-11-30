@@ -4,9 +4,22 @@ import {
   accessUsername,
   sessionSecret,
 } from "@/lib/hosted";
+import type { UserRole } from "@/lib/accounts";
 
 export const SESSION_COOKIE = "forge_session";
 const MAX_AGE_SEC = 60 * 60 * 24 * 14; // 14 days
+
+export type SessionPayload = {
+  exp: number;
+  v: number;
+  userId: string;
+  orgId: string;
+  role: UserRole;
+  email?: string;
+  /** Legacy team-password fingerprint (v2 sessions). */
+  cv?: string;
+  u?: string;
+};
 
 function b64url(bytes: ArrayBuffer | Uint8Array | string) {
   let buf: Uint8Array;
@@ -74,7 +87,6 @@ function timingSafeEqualString(a: string, b: string) {
 /** Fingerprint of current env credentials — changes when username/password change. */
 export function credentialsVersion() {
   const raw = `${accessUsername()}\n${accessPassword()}`;
-  // Fast non-crypto stamp for session invalidation (HMAC still protects the cookie)
   let h = 2166136261;
   for (let i = 0; i < raw.length; i++) {
     h ^= raw.charCodeAt(i);
@@ -83,7 +95,29 @@ export function credentialsVersion() {
   return (h >>> 0).toString(16);
 }
 
-export async function createSessionToken() {
+export async function createSessionToken(input: {
+  userId: string;
+  orgId: string;
+  role: UserRole;
+  email?: string;
+}) {
+  const exp = Math.floor(Date.now() / 1000) + MAX_AGE_SEC;
+  const payload = b64url(
+    JSON.stringify({
+      exp,
+      v: 3,
+      userId: input.userId,
+      orgId: input.orgId,
+      role: input.role,
+      email: input.email,
+    } satisfies SessionPayload),
+  );
+  const sig = await sign(payload);
+  return `${payload}.${sig}`;
+}
+
+/** @deprecated legacy shared-password token — prefer createSessionToken with user */
+export async function createLegacySessionToken() {
   const exp = Math.floor(Date.now() / 1000) + MAX_AGE_SEC;
   const payload = b64url(
     JSON.stringify({
@@ -91,6 +125,9 @@ export async function createSessionToken() {
       v: 2,
       cv: credentialsVersion(),
       u: accessUsername(),
+      userId: "legacy",
+      orgId: "legacy",
+      role: "super_admin" as UserRole,
     }),
   );
   const sig = await sign(payload);
@@ -100,31 +137,49 @@ export async function createSessionToken() {
 export async function verifySessionToken(
   token: string | undefined | null,
 ): Promise<boolean> {
-  if (!token) return false;
+  const session = await readSessionToken(token);
+  return Boolean(session);
+}
+
+export async function readSessionToken(
+  token: string | undefined | null,
+): Promise<SessionPayload | null> {
+  if (!token) return null;
   const [payload, sig] = token.split(".");
-  if (!payload || !sig) return false;
+  if (!payload || !sig) return null;
   try {
     const expected = await sign(payload);
     const a = fromB64url(sig);
     const b = fromB64url(expected);
-    if (!timingSafeEqualBytes(a, b)) return false;
+    if (!timingSafeEqualBytes(a, b)) return null;
     const json = new TextDecoder().decode(fromB64url(payload));
-    const data = JSON.parse(json) as {
-      exp?: number;
-      cv?: string;
-      v?: number;
-    };
-    if (!data.exp || data.exp < Math.floor(Date.now() / 1000)) return false;
-    // Env credentials changed → force re-login
-    if (data.cv !== credentialsVersion()) return false;
-    return true;
+    const data = JSON.parse(json) as SessionPayload;
+    if (!data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
+    if (data.v === 2) {
+      if (data.cv !== credentialsVersion()) return null;
+      return {
+        exp: data.exp,
+        v: 2,
+        userId: data.userId || "legacy",
+        orgId: data.orgId || "legacy",
+        role: "super_admin",
+        u: data.u,
+        cv: data.cv,
+      };
+    }
+    if (data.v !== 3 || !data.userId || !data.orgId || !data.role) return null;
+    return data;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export function authRequired() {
-  return accessCredentialsConfigured();
+  // SaaS accounts always require login when password gate or FORGE_SAAS is on.
+  if (process.env.FORGE_SAAS === "0" || process.env.FORGE_SAAS === "false") {
+    return accessCredentialsConfigured();
+  }
+  return true;
 }
 
 export function checkCredentials(username: string, password: string) {

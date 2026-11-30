@@ -7,7 +7,8 @@ Web studio that works like Cursor chat: each project gets its own agent and a pr
 1. **Landing** — brand-first intro  
 2. **Studio** — projects · chat · files · terminal · preview  
 3. **Per-project agent** — Cursor SDK local runtime (or demo mode without a key)  
-4. **Hosted team mode** — deploy once, share a link + password with your team  
+4. **SaaS mode** — customer signup/login, 3 plans, usage limits, super-admin console  
+5. **Hosted deploy** — Docker on one server with disk-backed project workspaces  
 
 ## Quick start (local)
 
@@ -18,7 +19,9 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) → **Open studio**.
+Open [http://localhost:3000](http://localhost:3000) → **Get started** (signup) or **Sign in**.
+
+Plans: **Starter** (20 projects) · **Pro** (50) · **Business** (unlimited). Super admin console: `/admin`.
 
 ### Demo vs live
 
@@ -47,7 +50,7 @@ Agents can generate into a project via:
 
 ## Deploy for your team (live link)
 
-Goal: you run Forge on **one server**; teammates open the URL, enter the shared password, and get the same studio (chat, files, preview).
+Goal: you run Forge on **one server**; customers create accounts, pick a plan, and work in isolated workspaces. You use `/admin` to see every onboarded customer and their usage.
 
 ### 1. Configure env
 
