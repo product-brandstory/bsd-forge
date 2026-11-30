@@ -13,6 +13,7 @@ Phase 1 MVP + **hosted team mode**: deploy on one server, share a link + passwor
 - Studioroom: `STUDIOROOM_API_KEY` env + status/generate APIs (like Cursor key)
 - Docker + docker-compose for team deploy
 - Docs: AGENTS.md, ADRs 001–002, README deploy section
+- Public static site URLs: `/api/projects/:id/site/*` bypasses team login (shareable previews)
 
 ## Next
 - Per-user auth / org isolation (not just shared password)

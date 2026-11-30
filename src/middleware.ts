@@ -12,14 +12,16 @@ export async function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
-  // Public assets + auth endpoints + health
+  // Public assets + auth endpoints + health + shareable static site previews
+  // Site URLs are meant to open anywhere (copy/paste) without studio login.
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||
     pathname === "/api/health" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/logout" ||
-    pathname === "/login"
+    pathname === "/login" ||
+    /^\/api\/projects\/[^/]+\/site(\/|$)/.test(pathname)
   ) {
     return NextResponse.next();
   }
