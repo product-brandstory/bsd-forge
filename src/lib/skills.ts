@@ -58,7 +58,7 @@ export function motionsitesAgentBrief(): string {
     "1. Follow FORGE.md + SKILL.md workflow.",
     "2. Pick a reference from examples/INDEX.md (or MotionSites MCP if available).",
     "3. Use techniques under references/techniques/ for scroll, 3D, video, type motion, glass, etc.",
-    "4. Prefer cinematic media from media/MEDIA.md or Studioroom generate when configured.",
+    "4. Prefer cinematic media from media/MEDIA.md (or CSS/SVG). Do NOT call Studioroom generate unless the user explicitly asks for Studioroom / AI image generation.",
     "5. Deliver polished static HTML by default; iterate until it looks award-level.",
     "Do not use MotionSites on later turns unless the user asks for it again.",
     "",
@@ -125,6 +125,25 @@ export function looksLikeMotionsitesOptIn(text: string) {
 /** @deprecated Prefer looksLikeMotionsitesOptIn — kept for any external callers. */
 export function looksLikeWebBuildRequest(text: string) {
   return looksLikeMotionsitesOptIn(text);
+}
+
+/**
+ * Explicit Studioroom / AI image generation opt-in only.
+ * Examples: "use studioroom", "generate images with studioroom", "studio room hero".
+ * Does NOT match plain "add an image", "hero photo", or "use unsplash".
+ */
+export function looksLikeStudioroomOptIn(text: string) {
+  const t = (text || "").trim();
+  if (!t) return false;
+  return (
+    /\bstudio\s*rooms?\b/i.test(t) ||
+    /\buse\s+studioroom\b/i.test(t) ||
+    /\bwith\s+studioroom\b/i.test(t) ||
+    /\bgenerat(?:e|ing)\s+(?:an?\s+)?(?:ai\s+)?images?\s+(?:with|via|using|from)\s+studioroom\b/i.test(
+      t,
+    ) ||
+    /\bstudioroom\s+(?:generat|image|hero|asset)/i.test(t)
+  );
 }
 
 /** Detect India-market / content-governance style requests. */

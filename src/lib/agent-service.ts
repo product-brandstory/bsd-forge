@@ -24,6 +24,7 @@ import {
   indiaGuardrailsDir,
   looksLikeContentGuardrailRequest,
   looksLikeMotionsitesOptIn,
+  looksLikeStudioroomOptIn,
   motionsitesAgentBrief,
   motionsitesSkillDir,
 } from "@/lib/skills";
@@ -239,13 +240,6 @@ async function runLiveAgent(
   }
 
   const isFollowUp = Boolean(project.agentId) && !created;
-  const studioroomHint = studioroomConfigured()
-    ? [
-        "Studioroom is configured on this Forge server (STUDIOROOM_API_KEY).",
-        `To generate an image into this project, POST JSON {\"prompt\":\"...\",\"filename\":\"optional.jpg\"} to /api/projects/${project.id}/studioroom/generate`,
-        "Save results under studioroom/images/ and reference those local files in the site.",
-      ].join(" ")
-    : "Studioroom API key is not set — use CSS/SVG placeholders or ask the user to add STUDIOROOM_API_KEY.";
 
   const terminalRules = [
     "CRITICAL — terminal / shell:",
@@ -263,8 +257,23 @@ async function runLiveAgent(
   const wantsContentGuardrails =
     looksLikeContentGuardrailRequest(prompt) ||
     looksLikeContentGuardrailRequest(desc);
+  const wantsStudioroom =
+    looksLikeStudioroomOptIn(prompt) || looksLikeStudioroomOptIn(desc);
   const motionsitesBrief = wantsMotionsites ? motionsitesAgentBrief() : "";
   const indiaBrief = wantsContentGuardrails ? indiaGuardrailsBrief() : "";
+
+  const studioroomHint = wantsStudioroom
+    ? studioroomConfigured()
+      ? [
+          "Studioroom OPT-IN this turn — the user explicitly asked for Studioroom / AI image generation.",
+          `POST JSON {\"prompt\":\"...\",\"filename\":\"optional.jpg\"} to /api/projects/${project.id}/studioroom/generate`,
+          "Save under studioroom/images/ and reference those local files.",
+        ].join(" ")
+      : "User asked for Studioroom images, but STUDIOROOM_API_KEY is not set — use CSS/SVG/placeholders and tell them to add the key."
+    : [
+        "Do NOT call Studioroom or generate AI images unless the user explicitly asks (e.g. \"use studioroom\", \"generate with studioroom\").",
+        "For visuals prefer CSS/SVG, existing project assets, or links the user provided — never auto-generate via Studioroom.",
+      ].join(" ");
 
   const systemHint = [
     `You are the dedicated coding agent for the Forge project "${project.name}".`,
@@ -306,6 +315,14 @@ async function runLiveAgent(
     emit({
       type: "terminal",
       line: `▶ India landing guardrails available as reference (${indiaGuardrailsDir()})`,
+    });
+  }
+  if (wantsStudioroom) {
+    emit({
+      type: "terminal",
+      line: studioroomConfigured()
+        ? "▶ Studioroom image generate enabled (user opt-in)"
+        : "▶ Studioroom requested but API key missing",
     });
   }
   if (images.length) {
