@@ -17,11 +17,66 @@ const ACCESS_TTL_MS = 60 * 60 * 1000;
 
 /** Defaults when DCR omits redirect_uris (Claude / ChatGPT common callbacks). */
 const DEFAULT_OAUTH_REDIRECT_URIS = [
-  "https://chatgpt.com/connector_platform_oauth_redirect",
   "https://claude.ai/api/mcp/auth_callback",
+  "https://chatgpt.com/connector_platform_oauth_redirect",
   "http://localhost/callback",
   "http://127.0.0.1/callback",
 ];
+
+const CIMD_HOST_SUFFIXES = [
+  "claude.ai",
+  "anthropic.com",
+  "chatgpt.com",
+  "openai.com",
+] as const;
+
+function isAllowedCimdHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return CIMD_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+}
+
+function cimdFallbackName(hostname: string): string {
+  if (hostname.includes("claude") || hostname.includes("anthropic")) {
+    return "Claude";
+  }
+  if (hostname.includes("chatgpt") || hostname.includes("openai")) {
+    return "ChatGPT";
+  }
+  return "MCP Client";
+}
+
+function cimdFallbackRedirects(hostname: string): string[] {
+  if (hostname.includes("claude") || hostname.includes("anthropic")) {
+    return [
+      "https://claude.ai/api/mcp/auth_callback",
+      "http://localhost/callback",
+      "http://127.0.0.1/callback",
+      ...DEFAULT_OAUTH_REDIRECT_URIS,
+    ];
+  }
+  return [
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    ...DEFAULT_OAUTH_REDIRECT_URIS,
+  ];
+}
+
+/** RFC 8252: match loopback redirects ignoring ephemeral port. */
+function loopbackRedirectsMatch(allowed: string, actual: string): boolean {
+  try {
+    const a = new URL(allowed);
+    const b = new URL(actual);
+    const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+    if (!loopback.has(a.hostname) || !loopback.has(b.hostname)) return false;
+    if (a.hostname !== b.hostname) return false;
+    if (a.protocol !== b.protocol) return false;
+    if (a.pathname !== b.pathname) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type OAuthClient = {
   clientId: string;
@@ -148,7 +203,10 @@ function toPublicClient(row: StoredClient): OAuthClient {
   };
 }
 
-/** ChatGPT CIMD: client_id is an HTTPS metadata document URL. */
+/**
+ * CIMD: client_id is an HTTPS metadata document URL (Claude + ChatGPT).
+ * Claude web uses https://claude.ai/oauth/mcp-oauth-client-metadata
+ */
 async function resolveCimdClient(clientId: string): Promise<OAuthClient | null> {
   let url: URL;
   try {
@@ -157,19 +215,25 @@ async function resolveCimdClient(clientId: string): Promise<OAuthClient | null> 
     return null;
   }
   if (url.protocol !== "https:") return null;
-  if (
-    !url.hostname.endsWith("chatgpt.com") &&
-    !url.hostname.endsWith("openai.com")
-  ) {
-    return null;
-  }
+  if (!isAllowedCimdHost(url.hostname)) return null;
+
+  const fallbackName = cimdFallbackName(url.hostname);
+  const fallbackRedirects = cimdFallbackRedirects(url.hostname);
 
   try {
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8_000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return {
+        clientId,
+        clientName: fallbackName,
+        redirectUris: fallbackRedirects,
+        logoUri: null,
+        clientUri: `${url.protocol}//${url.hostname}`,
+      };
+    }
     const body = (await res.json()) as {
       client_id?: string;
       client_name?: string;
@@ -181,26 +245,22 @@ async function resolveCimdClient(clientId: string): Promise<OAuthClient | null> 
       .map((u) => u.trim())
       .filter(Boolean);
     if (!redirectUris.length) {
-      redirectUris.push(...DEFAULT_OAUTH_REDIRECT_URIS);
+      redirectUris.push(...fallbackRedirects);
     }
     return {
       clientId,
-      clientName: body.client_name?.trim() || "ChatGPT",
+      clientName: body.client_name?.trim() || fallbackName,
       redirectUris,
       logoUri: sanitizeHttpsUri(body.logo_uri),
       clientUri: sanitizeHttpsUri(body.client_uri),
     };
   } catch {
-    // Fallback for known ChatGPT hosts when metadata fetch fails
     return {
       clientId,
-      clientName: "ChatGPT",
-      redirectUris: [
-        "https://chatgpt.com/connector_platform_oauth_redirect",
-        ...DEFAULT_OAUTH_REDIRECT_URIS,
-      ],
+      clientName: fallbackName,
+      redirectUris: fallbackRedirects,
       logoUri: null,
-      clientUri: "https://chatgpt.com",
+      clientUri: `${url.protocol}//${url.hostname}`,
     };
   }
 }
@@ -272,11 +332,18 @@ export function redirectUriAllowed(
   redirectUri: string,
 ): boolean {
   const uri = redirectUri.trim();
-  if (client.redirectUris.some((allowed) => allowed === uri)) return true;
+  if (
+    client.redirectUris.some(
+      (allowed) => allowed === uri || loopbackRedirectsMatch(allowed, uri),
+    )
+  ) {
+    return true;
+  }
 
-  // ChatGPT callback-id specific redirects: https://chatgpt.com/connector/oauth/{id}
   try {
     const u = new URL(uri);
+
+    // ChatGPT callback-id specific redirects
     if (
       u.hostname === "chatgpt.com" &&
       u.pathname.startsWith("/connector/oauth/")
@@ -284,6 +351,18 @@ export function redirectUriAllowed(
       return (
         client.clientId.includes("chatgpt.com") ||
         client.redirectUris.some((r) => r.includes("chatgpt.com"))
+      );
+    }
+
+    // Claude hosted callback (exact path)
+    if (
+      u.hostname === "claude.ai" &&
+      u.pathname === "/api/mcp/auth_callback"
+    ) {
+      return (
+        client.clientId.includes("claude.ai") ||
+        client.clientId.includes("anthropic.com") ||
+        client.redirectUris.some((r) => r.includes("claude.ai"))
       );
     }
   } catch {
