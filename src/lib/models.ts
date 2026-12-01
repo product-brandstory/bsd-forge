@@ -93,12 +93,16 @@ function dedupeModels(models: ForgeModelOption[]): ForgeModelOption[] {
 }
 
 export async function listForgeModels(): Promise<ForgeModelOption[]> {
-  const apiKey = process.env.CURSOR_API_KEY?.trim();
-  if (!apiKey) return FALLBACK_MODELS;
+  const { cursorConfigured, withCursorApiKeyFailover } = await import(
+    "@/lib/api-key-pool"
+  );
+  if (!cursorConfigured()) return FALLBACK_MODELS;
 
   try {
     const { Cursor } = await import("@cursor/sdk");
-    const listed = await Cursor.models.list({ apiKey });
+    const listed = await withCursorApiKeyFailover((apiKey) =>
+      Cursor.models.list({ apiKey }),
+    );
     const models = dedupeModels(
       (listed ?? [])
         .map((item) => {

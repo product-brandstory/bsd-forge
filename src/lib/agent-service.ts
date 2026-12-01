@@ -28,10 +28,11 @@ import {
   motionsitesAgentBrief,
   motionsitesSkillDir,
 } from "@/lib/skills";
+import { cursorConfigured } from "@/lib/api-key-pool";
 import { studioroomConfigured } from "@/lib/studioroom";
 
 function hasApiKey() {
-  return Boolean(process.env.CURSOR_API_KEY?.trim());
+  return cursorConfigured();
 }
 
 export function agentMode(): "live" | "demo" {

@@ -37,11 +37,15 @@ function LoginForm() {
         router.refresh();
         return;
       }
-      const next = params.get("next") || "/studio";
+      const nextRaw = params.get("next") || "/studio";
+      const next =
+        nextRaw.startsWith("/") && !nextRaw.startsWith("//")
+          ? nextRaw
+          : "/studio";
       if (data?.user?.role === "super_admin" && next === "/studio") {
         router.replace("/admin");
       } else {
-        router.replace(next.startsWith("/") ? next : "/studio");
+        router.replace(next);
       }
       router.refresh();
     } catch (err) {
@@ -65,13 +69,13 @@ function LoginForm() {
         <span className="mb-1.5 block text-sm font-medium text-ink">Email</span>
         <input
           className="field"
-          type="email"
+          type="text"
           name="email"
           autoFocus
-          autoComplete="email"
+          autoComplete="username"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@company.com"
+          placeholder="you@company.com or admin"
         />
       </label>
 

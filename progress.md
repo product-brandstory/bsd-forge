@@ -4,6 +4,7 @@
 SaaS accounts + plans on top of hosted studio.
 
 ## Done
+- Forge MCP: `/api/mcp` + Bearer keys + OAuth (DCR/CIMD, ChatGPT/Claude), `/settings/mcp`, docs/mcp-connect.md + ADR 005
 - Next.js 16 + Tailwind + Forge brand UI (dark blue + glass + theme toggle)
 - Project store (`data/projects.json`) + workspaces
 - APIs: health, projects CRUD, chat SSE, files, site preview, preview proxy
@@ -19,8 +20,7 @@ SaaS accounts + plans on top of hosted studio.
 - Studio dashboard is org-scoped per account (super admin no longer sees all projects in /studio)
 
 ## Next
-- Stripe Checkout for plan payment
-- Postgres accounts store
+- Postgres accounts + MCP key/OAuth store
 - Cloud Cursor runtime option
 - Multi-role agents per project
 - Auto-start preview after successful web builds

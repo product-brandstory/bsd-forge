@@ -12,6 +12,10 @@ Product: web studio where each project has a dedicated Cursor agent and disk wor
 - Project agents must run all shell/terminal work themselves — never ask the human to run npm/docker/commands.
 - Prefer clarity in UI copy. Brand is **Forge**.
 
+## MCP
+- Remote MCP: `/api/mcp` (Bearer `forge_live_` keys). Manage at `/settings/mcp`.
+- Connect guide: `docs/mcp-connect.md`. Keys in `data/mcp-keys.json`.
+
 ## Docs
 - Roles: `docs/agents/`
 - ADRs: `docs/decisions/`

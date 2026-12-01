@@ -102,6 +102,7 @@ Put Nginx/Caddy in front with HTTPS if the box is on the public internet.
 | Project files | Stored under `FORGE_PROJECTS_DIR` on the server |
 | Preview | Web preview + optional proxied dev server |
 | Open / Copy | Web links (not `file://` on their laptop) |
+| MCP | `/api/mcp` with Bearer `forge_live_` keys — see [docs/mcp-connect.md](docs/mcp-connect.md) |
 
 ### Important limits
 

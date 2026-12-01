@@ -117,6 +117,18 @@ export function AccountMenu({
               <span className="account-menu-label">Profile & plan</span>
             </Link>
 
+            <Link
+              href="/settings/mcp"
+              role="menuitem"
+              className="account-menu-item"
+              onClick={() => setOpen(false)}
+            >
+              <span className="account-menu-icon" aria-hidden>
+                <IconKey />
+              </span>
+              <span className="account-menu-label">Connect MCP</span>
+            </Link>
+
             {isSuperAdmin ? (
               <Link
                 href="/admin"
@@ -173,6 +185,20 @@ function IconUser() {
       <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" strokeWidth="1.4" />
       <path
         d="M3 13c.8-2.2 2.6-3.4 5-3.4s4.2 1.2 5 3.4"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function IconKey() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="5.5" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M8 8h5.5M11.5 8v2.5"
         stroke="currentColor"
         strokeWidth="1.4"
         strokeLinecap="round"

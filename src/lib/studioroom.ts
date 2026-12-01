@@ -5,16 +5,25 @@
  *
  * Set in `.env` / `.env.local`:
  *   STUDIOROOM_API_KEY=...
+ *   STUDIOROOM_API_KEYS=key1,key2   (optional failover stack)
  *   STUDIOROOM_API_BASE=https://app.studioroom.ai   (optional)
  *   STUDIOROOM_GENERATE_PATH=/api/mcp               (default)
  */
 
+import {
+  getStudioroomApiKey,
+  getStudioroomApiKeys,
+  isHttpFailoverStatus,
+  studioroomKeysConfigured,
+  withStudioroomApiKeyFailover,
+} from "@/lib/api-key-pool";
+
 export function studioroomApiKey() {
-  return process.env.STUDIOROOM_API_KEY?.trim() || "";
+  return getStudioroomApiKey() || "";
 }
 
 export function studioroomConfigured() {
-  return Boolean(studioroomApiKey());
+  return studioroomKeysConfigured();
 }
 
 export function studioroomMode(): "live" | "off" {
@@ -58,35 +67,44 @@ export async function studioroomFetch({
   body,
   headers = {},
 }: StudioroomFetchOptions) {
-  const key = studioroomApiKey();
-  if (!key) {
+  if (!getStudioroomApiKeys().length) {
     throw new Error("STUDIOROOM_API_KEY is not set");
   }
 
   const url = resolveUrl(path);
 
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "X-API-Key": key,
-      Accept: "application/json, text/event-stream",
-      ...(body != null ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    body: body != null ? JSON.stringify(body) : undefined,
-    cache: "no-store",
+  return withStudioroomApiKeyFailover(async (key) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "X-API-Key": key,
+        Accept: "application/json, text/event-stream",
+        ...(body != null ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      body: body != null ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = parseSseJson(text) ?? { raw: text };
+    }
+
+    if (!res.ok && isHttpFailoverStatus(res.status)) {
+      const err = new Error(
+        `Studioroom HTTP ${res.status}: ${text.slice(0, 180)}`,
+      );
+      (err as Error & { status: number }).status = res.status;
+      throw err;
+    }
+
+    return { ok: res.ok, status: res.status, json, text, headers: res.headers };
   });
-
-  const text = await res.text();
-  let json: unknown = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = parseSseJson(text) ?? { raw: text };
-  }
-
-  return { ok: res.ok, status: res.status, json, text, headers: res.headers };
 }
 
 /** Parse first JSON-RPC payload from MCP streamable-HTTP SSE. */

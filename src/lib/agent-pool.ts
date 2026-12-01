@@ -1,4 +1,10 @@
 import type { IncomingImage } from "@/lib/types";
+import {
+  getCursorApiKey,
+  isApiKeyFailoverError,
+  rotateCursorApiKey,
+  withCursorApiKeyFailover,
+} from "@/lib/api-key-pool";
 import { toSdkImages } from "@/lib/chat-images";
 import { defaultModelId } from "@/lib/models";
 
@@ -7,6 +13,7 @@ type PooledAgent = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   agent: any;
   cwd: string;
+  apiKey: string;
   lastUsedAt: number;
 };
 
@@ -54,7 +61,9 @@ function isBusyError(err: unknown) {
   );
 }
 
-async function cancelSdkActiveRuns(agentId: string) {
+async function cancelSdkActiveRuns(agentId: string, apiKey?: string) {
+  const key = apiKey || getCursorApiKey();
+  if (!key) return;
   // Best-effort: local SDK stores may expose listRuns differently across versions.
   try {
     const { Agent } = await import("@cursor/sdk");
@@ -64,7 +73,7 @@ async function cancelSdkActiveRuns(agentId: string) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         opts?: any,
       ) => Promise<{ items?: AnyRun[] }>
-    )(agentId, { apiKey: process.env.CURSOR_API_KEY! });
+    )(agentId, { apiKey: key });
 
     for (const run of listed.items ?? []) {
       const status = String(run?.status ?? "").toLowerCase();
@@ -77,7 +86,7 @@ async function cancelSdkActiveRuns(agentId: string) {
             opts?: any,
           ) => Promise<void>
         )(run.id, {
-          apiKey: process.env.CURSOR_API_KEY!,
+          apiKey: key,
           agentId,
         });
       } catch {
@@ -98,7 +107,7 @@ export async function evictProjectAgent(projectKey: string) {
   const existing = pool.get(projectKey);
   if (!existing) return;
   try {
-    await cancelSdkActiveRuns(existing.agentId);
+    await cancelSdkActiveRuns(existing.agentId, existing.apiKey);
   } catch {
     // ignore
   }
@@ -136,42 +145,49 @@ export async function getProjectAgent(options: {
 
   const { Agent } = await import("@cursor/sdk");
   const model = forgeModel(options.modelId);
-  const apiKey = process.env.CURSOR_API_KEY!;
 
-  let agent;
-  let created = false;
+  const { agent, apiKey, created } = await withCursorApiKeyFailover(
+    async (apiKey) => {
+      let agent;
+      let created = false;
 
-  // Prefer resume for conversation continuity, unless forceNew
-  if (options.storedAgentId && !options.forceNew) {
-    try {
-      agent = await Agent.resume(options.storedAgentId, {
-        apiKey,
-        model,
-        local: { cwd: options.cwd },
-      });
-      // Clear any orphaned run left from a crashed previous process
-      await cancelSdkActiveRuns(agent.agentId);
-    } catch {
-      agent = await Agent.create({
-        apiKey,
-        model,
-        local: { cwd: options.cwd },
-      });
-      created = true;
-    }
-  } else {
-    agent = await Agent.create({
-      apiKey,
-      model,
-      local: { cwd: options.cwd },
-    });
-    created = true;
-  }
+      // Prefer resume for conversation continuity, unless forceNew
+      if (options.storedAgentId && !options.forceNew) {
+        try {
+          agent = await Agent.resume(options.storedAgentId, {
+            apiKey,
+            model,
+            local: { cwd: options.cwd },
+          });
+          await cancelSdkActiveRuns(agent.agentId, apiKey);
+        } catch (err) {
+          // Resume can fail for many reasons — only fail over on key errors.
+          if (isApiKeyFailoverError(err)) throw err;
+          agent = await Agent.create({
+            apiKey,
+            model,
+            local: { cwd: options.cwd },
+          });
+          created = true;
+        }
+      } else {
+        agent = await Agent.create({
+          apiKey,
+          model,
+          local: { cwd: options.cwd },
+        });
+        created = true;
+      }
+
+      return { agent, apiKey, created };
+    },
+  );
 
   const entry: PooledAgent = {
     agentId: agent.agentId,
     agent,
     cwd: options.cwd,
+    apiKey,
     lastUsedAt: Date.now(),
   };
   pool.set(options.projectKey, entry);
@@ -200,7 +216,7 @@ export async function cancelProjectRun(projectKey: string) {
 
   if (pooled?.agentId) {
     try {
-      await cancelSdkActiveRuns(pooled.agentId);
+      await cancelSdkActiveRuns(pooled.agentId, pooled.apiKey);
       cancelled = true;
     } catch {
       // ignore
@@ -239,9 +255,11 @@ export async function sendOnAgent(options: {
       return run;
     };
 
+    const pooled = pool.get(options.projectKey);
+
     // Always clear leftover SDK runs on this agent before send
     try {
-      await cancelSdkActiveRuns(options.agent.agentId);
+      await cancelSdkActiveRuns(options.agent.agentId, pooled?.apiKey);
     } catch {
       // ignore
     }
@@ -249,16 +267,47 @@ export async function sendOnAgent(options: {
     try {
       return await trySend(options.agent);
     } catch (err) {
+      // Dead / exhausted Cursor key → rotate and recreate agent on next key
+      if (isApiKeyFailoverError(err)) {
+        rotateCursorApiKey(
+          err instanceof Error ? err.message : "send_key_failed",
+        );
+        const fresh = await getProjectAgent({
+          projectKey: options.projectKey,
+          cwd: options.cwd,
+          storedAgentId: null,
+          forceNew: true,
+          modelId: options.modelId,
+        });
+        await options.onAgentReplaced?.(fresh.agentId);
+        return await trySend(fresh.agent);
+      }
+
       if (!isBusyError(err)) throw err;
 
       // Stuck run from a previous hang — hard reset + one retry
       await cancelProjectRun(options.projectKey);
-      await cancelSdkActiveRuns(options.agent.agentId);
+      await cancelSdkActiveRuns(options.agent.agentId, pooled?.apiKey);
       await new Promise((r) => setTimeout(r, 500));
 
       try {
         return await trySend(options.agent);
       } catch (err2) {
+        if (isApiKeyFailoverError(err2)) {
+          rotateCursorApiKey(
+            err2 instanceof Error ? err2.message : "send_retry_key_failed",
+          );
+          const freshKey = await getProjectAgent({
+            projectKey: options.projectKey,
+            cwd: options.cwd,
+            storedAgentId: null,
+            forceNew: true,
+            modelId: options.modelId,
+          });
+          await options.onAgentReplaced?.(freshKey.agentId);
+          return await trySend(freshKey.agent);
+        }
+
         if (!isBusyError(err2)) throw err2;
 
         const fresh = await getProjectAgent({
@@ -266,6 +315,7 @@ export async function sendOnAgent(options: {
           cwd: options.cwd,
           storedAgentId: null,
           forceNew: true,
+          modelId: options.modelId,
         });
         await options.onAgentReplaced?.(fresh.agentId);
         return await trySend(fresh.agent);
