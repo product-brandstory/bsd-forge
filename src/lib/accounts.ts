@@ -352,7 +352,11 @@ export type SpendResult =
       agentCredits: number;
       imageCredits: number;
     }
-  | LimitCheck;
+  | {
+      ok: false;
+      error: string;
+      code: "no_plan" | "suspended" | "limit";
+    };
 
 /** Atomically check + spend one agent credit. */
 export async function spendAgentCredit(
