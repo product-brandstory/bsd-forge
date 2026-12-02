@@ -63,7 +63,7 @@ export async function POST(request: Request, context: Ctx) {
 
   if (!studioroomConfigured()) {
     return NextResponse.json(
-      { error: "STUDIOROOM_API_KEY not set in .env.local" },
+      { error: "FORGE_IMAGE_API_KEY not set in .env.local" },
       { status: 400 },
     );
   }

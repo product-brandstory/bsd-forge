@@ -1,11 +1,12 @@
 /**
- * Stack multiple Cursor / Studioroom API keys and fail over when one dies.
+ * Stack multiple Cursor / Forge capability API keys and fail over when one dies.
  *
  * Env (comma or newline separated; single-key vars still work):
  *   CURSOR_API_KEY=...
  *   CURSOR_API_KEYS=key1,key2,key3
- *   STUDIOROOM_API_KEY=...
- *   STUDIOROOM_API_KEYS=key1,key2
+ *   FORGE_IMAGE_API_KEY=...          (#image)
+ *   FORGE_IMAGE_API_KEYS=key1,key2
+ *   STUDIOROOM_API_KEY=...           (legacy alias for #image)
  */
 
 function parseApiKeys(...envNames: string[]): string[] {
@@ -146,7 +147,12 @@ export async function withCursorApiKeyFailover<T>(
 // —— Studioroom ——
 
 export function getStudioroomApiKeys(): string[] {
-  return parseApiKeys("STUDIOROOM_API_KEYS", "STUDIOROOM_API_KEY");
+  return parseApiKeys(
+    "FORGE_IMAGE_API_KEYS",
+    "FORGE_IMAGE_API_KEY",
+    "STUDIOROOM_API_KEYS",
+    "STUDIOROOM_API_KEY",
+  );
 }
 
 export function studioroomKeysConfigured(): boolean {
@@ -175,7 +181,7 @@ export async function withStudioroomApiKeyFailover<T>(
 ): Promise<T> {
   const keys = getStudioroomApiKeys();
   if (!keys.length) {
-    throw new Error("STUDIOROOM_API_KEY is not set");
+    throw new Error("FORGE_IMAGE_API_KEY is not set");
   }
 
   const start = (globalThis.__forgeStudioroomKeyIndex ?? 0) % keys.length;

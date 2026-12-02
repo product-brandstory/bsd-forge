@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   if (!studioroomConfigured()) {
     return NextResponse.json(
-      { error: "STUDIOROOM_API_KEY not set" },
+      { error: "FORGE_IMAGE_API_KEY not set" },
       { status: 400 },
     );
   }
@@ -35,7 +35,7 @@ export async function GET() {
             error: "Studioroom usage request failed",
             status,
             detail: json ?? text.slice(0, 240),
-            hint: "Ensure STUDIOROOM_API_KEY is a valid Studioroom.ai API/MCP token",
+            hint: "Ensure FORGE_IMAGE_API_KEY is a valid #image capability token",
           },
           { status: 502 },
         );

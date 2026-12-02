@@ -1,13 +1,13 @@
 /**
- * Studioroom credentials + HTTP helpers (same pattern as CURSOR_API_KEY).
- *
- * Studioroom.ai exposes generation via MCP at /api/mcp (not a REST /images/generate).
+ * #image capability — credentials + HTTP helpers.
+ * Vendor details stay internal; product/MCP surface uses Forge #image only.
  *
  * Set in `.env` / `.env.local`:
- *   STUDIOROOM_API_KEY=...
- *   STUDIOROOM_API_KEYS=key1,key2   (optional failover stack)
- *   STUDIOROOM_API_BASE=https://app.studioroom.ai   (optional)
- *   STUDIOROOM_GENERATE_PATH=/api/mcp               (default)
+ *   FORGE_IMAGE_API_KEY=...
+ *   FORGE_IMAGE_API_KEYS=key1,key2   (optional failover)
+ *   FORGE_IMAGE_API_BASE=...         (optional)
+ *   FORGE_IMAGE_GENERATE_PATH=...    (optional)
+ * Legacy STUDIOROOM_* env names still work as fallbacks.
  */
 
 import {
@@ -32,17 +32,26 @@ export function studioroomMode(): "live" | "off" {
 
 export function studioroomApiBase() {
   return (
+    process.env.FORGE_IMAGE_API_BASE?.trim().replace(/\/$/, "") ||
     process.env.STUDIOROOM_API_BASE?.trim().replace(/\/$/, "") ||
     "https://app.studioroom.ai"
   );
 }
 
 export function studioroomGeneratePath() {
-  return process.env.STUDIOROOM_GENERATE_PATH?.trim() || "/api/mcp";
+  return (
+    process.env.FORGE_IMAGE_GENERATE_PATH?.trim() ||
+    process.env.STUDIOROOM_GENERATE_PATH?.trim() ||
+    "/api/mcp"
+  );
 }
 
 export function studioroomUsagePath() {
-  return process.env.STUDIOROOM_USAGE_PATH?.trim() || "/api/mcp";
+  return (
+    process.env.FORGE_IMAGE_USAGE_PATH?.trim() ||
+    process.env.STUDIOROOM_USAGE_PATH?.trim() ||
+    "/api/mcp"
+  );
 }
 
 function resolveUrl(path: string) {
@@ -68,7 +77,7 @@ export async function studioroomFetch({
   headers = {},
 }: StudioroomFetchOptions) {
   if (!getStudioroomApiKeys().length) {
-    throw new Error("STUDIOROOM_API_KEY is not set");
+    throw new Error("FORGE_IMAGE_API_KEY is not set");
   }
 
   const url = resolveUrl(path);
