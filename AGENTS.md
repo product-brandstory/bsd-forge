@@ -12,9 +12,16 @@ Product: web studio where each project has a dedicated Cursor agent and disk wor
 - Project agents must run all shell/terminal work themselves — never ask the human to run npm/docker/commands.
 - Prefer clarity in UI copy. Brand is **Forge**.
 
+## Capabilities
+- Public tags only: `#image` `#data` `#id` `#context` `#video` `#spark` `#deep` `#signal` `#rank` `#crawl`.
+- Keys: `FORGE_<TAG>_API_KEY` (+ optional `_API_BASE`). Never name vendors in UI/agent copy.
+- Status: `GET /api/capabilities/status`. Invoke: `POST /api/projects/:id/capabilities/:tag`.
+- ADR: `docs/decisions/006-forge-capabilities.md`.
+
 ## MCP
 - Remote MCP: `/api/mcp` (Bearer `forge_live_` keys). Manage at `/settings/mcp`.
 - Connect guide: `docs/mcp-connect.md`. Keys in `data/mcp-keys.json`.
+- Capability tools: `list_capabilities`, `invoke_capability`.
 
 ## Docs
 - Roles: `docs/agents/`

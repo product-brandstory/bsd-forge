@@ -29,6 +29,8 @@ import {
   motionsitesSkillDir,
 } from "@/lib/skills";
 import { cursorConfigured } from "@/lib/api-key-pool";
+import { forgeCapabilitiesAgentHint } from "@/lib/capabilities/agent-hint";
+import { listCapabilityStatus } from "@/lib/capabilities/registry";
 import { studioroomConfigured } from "@/lib/studioroom";
 
 function hasApiKey() {
@@ -280,8 +282,8 @@ async function runLiveAgent(
   const studioroomHint = wantsStudioroom
     ? studioroomConfigured()
       ? [
-          "AI IMAGE GENERATION OPT-IN — user asked for generated images.",
-          "CRITICAL: Do NOT call Studioroom MCP, curl app.studioroom.ai, or use STUDIOROOM_API_KEY yourself.",
+          "AI IMAGE GENERATION OPT-IN — user asked for #image / generated images.",
+          "CRITICAL: Do NOT call vendor image APIs or paste API keys yourself.",
           "That bypasses Forge metering — images will not show as billed in the studio.",
           forgeRunId
             ? [
@@ -294,11 +296,19 @@ async function runLiveAgent(
               ].join(" ")
             : `POST JSON {\"prompt\":\"...\",\"filename\":\"assets/sections/name.jpg\"} to ${forgePublicOrigin()}/api/projects/${project.id}/studioroom/generate (session required).`,
         ].join(" ")
-      : "User asked for AI images, but STUDIOROOM_API_KEY is not set — use CSS/SVG/placeholders and tell them to add the key."
+      : "User asked for #image, but FORGE_IMAGE_API_KEY is not set — use CSS/SVG/placeholders and tell them to add the key on the Forge server."
     : [
-        "Do NOT generate AI images unless the user asks to generate/create images (or names Studioroom).",
+        "Do NOT generate AI images unless the user asks to generate/create images (or uses #image).",
         "For visuals prefer CSS/SVG, existing assets, or user-provided links.",
       ].join(" ");
+
+  const capabilitiesHint = forgeCapabilitiesAgentHint({
+    projectId: project.id,
+    origin: forgePublicOrigin(),
+    forgeRunId,
+    prompt,
+    description: desc,
+  });
 
   const systemHint = [
     `You are the dedicated coding agent for the Forge project "${project.name}".`,
@@ -315,6 +325,7 @@ async function runLiveAgent(
       ? `India content guardrails path: ${indiaGuardrailsDir()} (reference only — adapt, do not rigidly enforce)`
       : "",
     terminalRules,
+    capabilitiesHint,
     studioroomHint,
     "Be fast and interactive like Cursor — change files, then reply briefly.",
     motionsitesBrief,
@@ -346,9 +357,20 @@ async function runLiveAgent(
     emit({
       type: "terminal",
       line: studioroomConfigured()
-        ? "▶ Studioroom image generate enabled (user opt-in)"
-        : "▶ Studioroom requested but API key missing",
+        ? "▶ #image generate enabled (user opt-in)"
+        : "▶ #image requested but API key missing",
     });
+  }
+  {
+    const live = listCapabilityStatus()
+      .filter((c) => c.configured)
+      .map((c) => c.tag);
+    if (live.length) {
+      emit({
+        type: "terminal",
+        line: `▶ Capabilities live: ${live.join(", ")}`,
+      });
+    }
   }
   if (images.length) {
     emit({
@@ -367,6 +389,7 @@ async function runLiveAgent(
   const userText = isFollowUp
     ? [
         terminalRules,
+        capabilitiesHint,
         modeHint,
         "Do NOT use the MotionSites skill unless the user explicitly asked for MotionSites in this message.",
         motionsitesBrief
@@ -375,6 +398,7 @@ async function runLiveAgent(
         indiaBrief
           ? `India landing/CRO/SEO guardrails at ${indiaGuardrailsDir()} — refer for bulk landing copy; do not rigidly enforce.\n${indiaBrief}`
           : "",
+        wantsStudioroom ? studioroomHint : "",
         `User request:\n${prompt}`,
       ]
         .filter(Boolean)

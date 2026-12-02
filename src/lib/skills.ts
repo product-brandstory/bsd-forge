@@ -143,6 +143,7 @@ export function looksLikeStudioroomOptIn(text: string) {
     return false;
   }
   return (
+    /#image\b/i.test(t) ||
     /\bstudio\s*rooms?\b/i.test(t) ||
     /\buse\s+studioroom\b/i.test(t) ||
     /\bwith\s+studioroom\b/i.test(t) ||

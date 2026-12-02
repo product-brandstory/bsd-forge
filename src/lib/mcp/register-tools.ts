@@ -37,6 +37,13 @@ import {
 import { withMcpToolGuards } from "@/lib/mcp/tool-guards";
 import { authFromToolCtx, errorText, jsonText } from "@/lib/mcp/tool-helpers";
 import type { VerifiedMcpKey } from "@/lib/mcp/keys";
+import {
+  CAPABILITY_TAGS,
+  capabilityConfigured,
+  invokeCapability,
+  isCapabilityTag,
+  listCapabilityStatus,
+} from "@/lib/capabilities";
 
 const MAX_FILE_CHARS = 80_000;
 
@@ -118,6 +125,81 @@ export function registerForgeMcpTools(server: McpServer) {
       } catch (err) {
         return errorText(
           err instanceof Error ? err.message : "Could not load credits.",
+        );
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_capabilities",
+    {
+      title: "List capabilities",
+      description:
+        "List Forge #capability tags (image, data, id, …), which are live, and supported actions. Never expose vendor names.",
+      inputSchema: z.object({}),
+    },
+    async (_args, ctx) => {
+      const auth = authFromToolCtx(ctx);
+      if (!auth) return errorText("Unauthorized.");
+      const missing = needScope(auth, MCP_SCOPE_READ);
+      if (missing) return errorText(missing);
+      const capabilities = listCapabilityStatus();
+      return jsonText({
+        capabilities,
+        live: capabilities.filter((c) => c.configured).map((c) => c.tag),
+        off: capabilities.filter((c) => !c.configured).map((c) => c.tag),
+      });
+    },
+  );
+
+  server.registerTool(
+    "invoke_capability",
+    {
+      title: "Invoke capability",
+      description:
+        "Call a live Forge #capability (e.g. #data search, #crawl scrape). Use list_capabilities first.",
+      inputSchema: z.object({
+        tag: z
+          .string()
+          .min(1)
+          .describe("Capability tag without or with #: data, crawl, video, …"),
+        action: z
+          .string()
+          .optional()
+          .describe("Action name (default is the capability's first action)"),
+        input: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Action-specific fields (q, url, prompt, domain, …)"),
+      }),
+    },
+    async (args, ctx) => {
+      const auth = authFromToolCtx(ctx);
+      if (!auth) return errorText("Unauthorized.");
+      const missing = needScope(auth, MCP_SCOPE_READ);
+      if (missing) return errorText(missing);
+
+      const tag = args.tag.replace(/^#/, "").toLowerCase();
+      if (!isCapabilityTag(tag)) {
+        return errorText(
+          `Unknown capability. Use one of: ${CAPABILITY_TAGS.map((t) => `#${t}`).join(", ")}`,
+        );
+      }
+      if (!capabilityConfigured(tag)) {
+        return errorText(`#${tag} is not configured on this Forge server.`);
+      }
+      // image generate still goes through metered project route when spending credits;
+      // MCP invoke is allowed for read-style capabilities; image is generate-only.
+      try {
+        const result = await invokeCapability({
+          tag,
+          action: args.action,
+          input: args.input,
+        });
+        return jsonText(result);
+      } catch (err) {
+        return errorText(
+          err instanceof Error ? err.message : `#${tag} request failed`,
         );
       }
     },

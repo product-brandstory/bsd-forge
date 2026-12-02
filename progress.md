@@ -4,6 +4,7 @@
 SaaS accounts + plans on top of hosted studio.
 
 ## Done
+- Forge #capabilities wired: `#image` `#data` `#id` `#context` `#video` `#spark` `#deep` `#signal` `#rank` `#crawl` — env keys, invoke layer, project proxy, MCP list/invoke, agent hints (ADR 006)
 - Forge MCP: `/api/mcp` + Bearer keys + OAuth (DCR/CIMD, ChatGPT/Claude), `/settings/mcp`, docs/mcp-connect.md + ADR 005
 - Next.js 16 + Tailwind + Forge brand UI (dark blue + glass + theme toggle)
 - Project store (`data/projects.json`) + workspaces
