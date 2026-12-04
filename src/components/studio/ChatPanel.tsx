@@ -515,22 +515,20 @@ export function ChatPanel({
 
         {busy ? (
           <div className="space-y-3">
-            {status ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="mono flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-[11px] tracking-wide text-ink-soft shadow-sm">
-                  <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-mint" />
-                  {status}
-                  {elapsedSec > 0 ? (
-                    <span className="opacity-55">{elapsedSec}s</span>
-                  ) : null}
-                </div>
-                {onCancel ? (
-                  <button type="button" className="studio-chip" onClick={onCancel}>
-                    Stop
-                  </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="mono flex items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-[11px] tracking-wide text-ink-soft shadow-sm">
+                <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-mint" />
+                {status || "working…"}
+                {elapsedSec > 0 ? (
+                  <span className="opacity-55">{elapsedSec}s</span>
                 ) : null}
               </div>
-            ) : null}
+              {onCancel ? (
+                <button type="button" className="studio-chip" onClick={onCancel}>
+                  Stop
+                </button>
+              ) : null}
+            </div>
 
             {toolEvents
               .filter((tool) => !tool.imageUrl)

@@ -36,20 +36,23 @@ export function projectsIndexPath() {
   return path.join(dataRoot(), "projects.json");
 }
 
-/** Turn a display name into a safe Desktop folder name (keeps spaces). */
+/**
+ * Turn a display name into a safe folder slug.
+ * Avoid spaces/parens — local agents + shells break more often on those paths.
+ */
 export function folderNameFromProject(name: string) {
   const cleaned = name
     .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/[. ]+$/g, "")
-    .trim();
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
   return cleaned || "untitled-project";
 }
 
 /**
  * Create (or reuse unique) project folder on the Desktop Forge root.
- * Example: ~/Desktop/Forge/relgrow
+ * Example: ~/Desktop/Forge/relgrow  or  /data/forge-projects/forge-ui-2
  */
 export function createNamedWorkspace(projectName: string) {
   const root = projectsRoot();
@@ -62,7 +65,7 @@ export function createNamedWorkspace(projectName: string) {
   }
 
   for (let i = 2; i < 1000; i++) {
-    const candidate = path.join(root, `${base} (${i})`);
+    const candidate = path.join(root, `${base}-${i}`);
     if (!fs.existsSync(candidate)) {
       ensureDir(candidate);
       return candidate;

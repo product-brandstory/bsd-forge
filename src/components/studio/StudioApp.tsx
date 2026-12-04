@@ -377,7 +377,21 @@ export function StudioApp() {
       }
     }
 
-    await refreshProjects().catch(() => null);
+    const list = await refreshProjects().catch(() => null);
+    const fresh = list?.find((p) => p.id === projectId);
+    if (!fresh || fresh.messages.length <= priorMsgCount) {
+      const msg =
+        "No reply yet — the agent may still be starting. Send again, or check Activity.";
+      cacheStream(projectId, {
+        status: null,
+        error: msg,
+        activity: [
+          ...(streamCacheRef.current.get(projectId)?.activity ?? []),
+          `── ${msg} ──`,
+        ],
+      });
+      if (selectedIdRef.current === projectId) setError(msg);
+    }
     return false;
   }
 
@@ -810,6 +824,7 @@ export function StudioApp() {
     const priorMsgCount = optimistic.messages.length;
     let gotAssistant = false;
     let liveActivity = startActivity;
+    let runStarted = false;
 
     try {
       const res = await fetch(`/api/projects/${projectId}/chat`, {
@@ -839,8 +854,22 @@ export function StudioApp() {
         const data = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        throw new Error(data?.error || `Chat failed (${res.status})`);
+        const msg = data?.error || `Chat failed (${res.status})`;
+        // Do not treat API errors as "connection dropped" — surface them.
+        await refreshProjects().catch(() => null);
+        cacheStream(projectId, {
+          error: msg,
+          status: null,
+          text: "",
+          tools: [],
+          activity: [...liveActivity, `── error · ${msg} ──`],
+        });
+        setError(msg);
+        return;
       }
+
+      // Successful chat POST always starts a durable server run.
+      runStarted = true;
 
       if (!applyCreditsFromResponse(res)) {
         void refreshCredits();
@@ -872,7 +901,7 @@ export function StudioApp() {
             status: null,
             tools: [],
           });
-        } else {
+        } else if (runStarted) {
           // Agent keeps running on the server — wait for persisted reply
           await waitForBackgroundReply(projectId, priorMsgCount);
         }
@@ -889,9 +918,23 @@ export function StudioApp() {
           activity: liveActivity,
           status: null,
         });
-      } else if (aborted || !gotAssistant) {
-        // Tab close / network drop — do not cancel; wait for background result
+      } else if (aborted && runStarted) {
+        // Tab close / network drop after the run began — wait for background result
         await waitForBackgroundReply(projectId, priorMsgCount);
+      } else if (!aborted && !gotAssistant) {
+        const msg =
+          err instanceof Error ? err.message : "Could not reach the agent";
+        cacheStream(projectId, {
+          error: msg,
+          status: null,
+          text: "",
+          tools: [],
+          activity: [...liveActivity, `── error · ${msg} ──`],
+        });
+        setError(msg);
+        if (runStarted) {
+          await waitForBackgroundReply(projectId, priorMsgCount);
+        }
       } else {
         liveActivity = [
           ...liveActivity,

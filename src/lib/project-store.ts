@@ -64,7 +64,7 @@ export async function createProject(input: {
 
   const readme = `# ${name}
 
-Built with Forge. This folder lives on your Desktop under **Forge**.
+Built with Forge.
 
 Chat with your project agent to create and edit files here.
 `;
@@ -84,7 +84,7 @@ Chat with your project agent to create and edit files here.
       {
         id: nanoid(10),
         role: "system",
-        content: `Project ready at ${workspacePath}. Describe what you want to build — your dedicated agent will create files in this Desktop folder.`,
+        content: `Project ready at ${workspacePath}. Describe what you want to build — your dedicated agent will create files in this workspace.`,
         createdAt: now,
       },
     ],

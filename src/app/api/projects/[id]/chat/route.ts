@@ -309,7 +309,7 @@ export async function POST(request: Request, context: Ctx) {
     ? `${displayMessage}\n\n${fileHint}`
     : displayMessage;
 
-  await startChatRun({
+  const run = await startChatRun({
     project,
     prompt,
     images,
@@ -322,6 +322,8 @@ export async function POST(request: Request, context: Ctx) {
   });
 
   const response = sseResponse(id, true);
+  response.headers.set("X-Forge-Run-Id", run.runId);
+  const expose = ["X-Forge-Run-Id"];
   if (credits) {
     response.headers.set(
       "X-Forge-Agent-Credits",
@@ -331,10 +333,8 @@ export async function POST(request: Request, context: Ctx) {
       "X-Forge-Image-Credits",
       String(credits.imageCredits),
     );
-    response.headers.set(
-      "Access-Control-Expose-Headers",
-      "X-Forge-Agent-Credits, X-Forge-Image-Credits",
-    );
+    expose.push("X-Forge-Agent-Credits", "X-Forge-Image-Credits");
   }
+  response.headers.set("Access-Control-Expose-Headers", expose.join(", "));
   return response;
 }
