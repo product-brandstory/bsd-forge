@@ -854,7 +854,15 @@ export function StudioApp() {
         const data = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        const msg = data?.error || `Chat failed (${res.status})`;
+        const msg =
+          data?.error ||
+          (res.status === 413
+            ? "Message or attachment is too large for the server (HTTP 413). Remove big files/images, or raise Nginx client_max_body_size (see deploy/nginx-forge.conf)."
+            : res.status === 401
+              ? "Session expired — sign in again."
+              : res.status === 402
+                ? "Not enough credits or plan required."
+                : `Chat failed (${res.status})`);
         // Do not treat API errors as "connection dropped" — surface them.
         await refreshProjects().catch(() => null);
         cacheStream(projectId, {

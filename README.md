@@ -94,6 +94,16 @@ npm run start
 
 Put Nginx/Caddy in front with HTTPS if the box is on the public internet.
 
+**Nginx must allow large chat bodies + SSE** or Studio shows `Chat failed (413)`:
+
+```nginx
+client_max_body_size 64m;
+proxy_buffering off;
+proxy_read_timeout 3600s;
+```
+
+Full example: [`deploy/nginx-forge.conf`](deploy/nginx-forge.conf). After editing: `sudo nginx -t && sudo systemctl reload nginx`.
+
 ### What teammates get
 
 | Feature | Hosted behavior |

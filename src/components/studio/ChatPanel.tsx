@@ -204,7 +204,8 @@ async function fileToPending(file: File): Promise<PendingAttachment> {
   });
 
   const bitmap = await createImageBitmap(file).catch(() => null);
-  const maxEdge = 2048;
+  // Keep vision payloads small so Nginx/proxies (often 1–10MB default) don't 413.
+  const maxEdge = 1600;
   let width = bitmap?.width;
   let height = bitmap?.height;
   let outMime = mimeType || "image/jpeg";
@@ -212,7 +213,7 @@ async function fileToPending(file: File): Promise<PendingAttachment> {
 
   if (
     bitmap &&
-    (bitmap.width > maxEdge || bitmap.height > maxEdge || file.size > 1_500_000)
+    (bitmap.width > maxEdge || bitmap.height > maxEdge || file.size > 800_000)
   ) {
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
     const w = Math.max(1, Math.round(bitmap.width * scale));
@@ -223,7 +224,7 @@ async function fileToPending(file: File): Promise<PendingAttachment> {
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.drawImage(bitmap, 0, 0, w, h);
-      dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      dataUrl = canvas.toDataURL("image/jpeg", 0.78);
       outMime = "image/jpeg";
       width = w;
       height = h;
@@ -407,8 +408,27 @@ export function ChatPanel({
     if (!list.length) return;
     setAttachError(null);
     try {
+      const MAX_FILE = 12 * 1024 * 1024; // 12MB raw file
+      for (const file of list) {
+        if (file.size > MAX_FILE) {
+          throw new Error(
+            `${file.name} is too large (${Math.round(file.size / 1024 / 1024)}MB). Max 12MB per file.`,
+          );
+        }
+      }
       const next = await Promise.all(list.map(fileToPending));
-      setAttachments((prev) => [...prev, ...next]);
+      const mergedPreview = [...attachments, ...next];
+      const approxBytes = mergedPreview.reduce(
+        (sum, a) => sum + Math.ceil((a.data?.length || 0) * 0.75),
+        0,
+      );
+      // Stay under reverse-proxy body limits (leave headroom for JSON)
+      if (approxBytes > 40 * 1024 * 1024) {
+        throw new Error(
+          "Attachments are too large together. Remove some files and try again.",
+        );
+      }
+      setAttachments(mergedPreview);
     } catch (err) {
       setAttachError(err instanceof Error ? err.message : "Could not attach file");
     }
