@@ -5,6 +5,7 @@ import { useState } from "react";
 import { PricingCards } from "@/components/billing/PricingCards";
 import { ForgeLogo } from "@/components/studio/ForgeLogo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { checkoutRedirectUrl } from "@/lib/checkout-redirect";
 
 export default function PricingPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -31,7 +32,7 @@ export default function PricingPage() {
       if (!res.ok || !data?.url) {
         throw new Error(data?.error || "Could not start checkout");
       }
-      window.location.href = data.url;
+      window.location.href = checkoutRedirectUrl(data.url, planId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start checkout");
       setBusyId(null);

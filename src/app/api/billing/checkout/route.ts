@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { billingMode, stripeConfigured } from "@/lib/billing";
 import { getPlan, isPlanId } from "@/lib/plans";
+import { getPublicOrigin } from "@/lib/public-origin";
 import { requireSession } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -33,7 +34,8 @@ export async function POST(request: Request) {
   }
 
   const plan = getPlan(parsed.data.planId);
-  const origin = new URL(request.url).origin;
+  // Never use request.url origin — inside Docker that is often http://0.0.0.0:3000.
+  const origin = getPublicOrigin(request);
 
   if (stripeConfigured()) {
     try {
@@ -76,9 +78,10 @@ export async function POST(request: Request) {
     }
   }
 
+  // Relative path keeps the browser on the current public host (forge.brandstory.ai).
   return NextResponse.json({
     mode: billingMode(),
-    url: `${origin}/billing/pay?plan=${plan.id}`,
+    url: `/billing/pay?plan=${plan.id}`,
     planId: plan.id,
     priceCents: plan.priceCents,
   });
