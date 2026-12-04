@@ -94,7 +94,7 @@ npm run start
 
 Put Nginx/Caddy in front with HTTPS if the box is on the public internet.
 
-**Nginx must allow large chat bodies + SSE** or Studio shows `Chat failed (413)`:
+**Nginx must allow large multipart uploads + SSE** or Studio shows HTTP 413 on big zips/images:
 
 ```nginx
 client_max_body_size 512m;
@@ -102,6 +102,7 @@ proxy_buffering off;
 proxy_read_timeout 3600s;
 ```
 
+Chat text is small JSON now; files upload separately as multipart to `/api/projects/:id/attachments`.  
 Full example: [`deploy/nginx-forge.conf`](deploy/nginx-forge.conf). After editing: `sudo nginx -t && sudo systemctl reload nginx`.
 
 ### What teammates get

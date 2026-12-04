@@ -14,6 +14,7 @@ import {
   persistChatImages,
   validateIncomingImages,
 } from "@/lib/chat-images";
+import { readWorkspaceImageAsIncoming } from "@/lib/chat-attachments";
 import { assertCanRunAgent, spendAgentCredit } from "@/lib/accounts";
 import {
   DEFAULT_CHAT_MODE,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/chat-modes";
 import { defaultModelId, modelCreditCost } from "@/lib/models";
 import { loadAccessibleProject } from "@/lib/project-access";
-import type { StreamEvent } from "@/lib/types";
+import type { ChatFile, ChatImage, StreamEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,12 +45,25 @@ const fileSchema = z.object({
   data: z.string().min(1),
 });
 
+/** Already uploaded via POST /attachments — path refs only (no base64). */
+const uploadedRefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  mimeType: z.string().min(1),
+  path: z.string().min(1),
+  kind: z.enum(["image", "file"]).optional(),
+  size: z.number().optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+});
+
 const bodySchema = z.object({
   message: z.union([z.string(), z.null(), z.undefined()]).transform((v) =>
     typeof v === "string" ? v : "",
   ),
   images: z.array(imageSchema).optional().default([]),
   files: z.array(fileSchema).optional().default([]),
+  uploaded: z.array(uploadedRefSchema).optional().default([]),
   mode: z
     .string()
     .optional()
@@ -238,7 +252,39 @@ export async function POST(request: Request, context: Ctx) {
     );
   }
 
-  if (!message && images.length === 0 && files.length === 0) {
+  const uploadedImages: ChatImage[] = [];
+  const uploadedFiles: ChatFile[] = [];
+  for (const ref of parsed.data.uploaded) {
+    const kind =
+      ref.kind ||
+      (ref.mimeType.toLowerCase().startsWith("image/") ? "image" : "file");
+    if (kind === "image") {
+      uploadedImages.push({
+        id: ref.id,
+        name: ref.name,
+        mimeType: ref.mimeType,
+        path: ref.path,
+        width: ref.width,
+        height: ref.height,
+      });
+    } else {
+      uploadedFiles.push({
+        id: ref.id,
+        name: ref.name,
+        mimeType: ref.mimeType,
+        path: ref.path,
+        size: ref.size,
+      });
+    }
+  }
+
+  if (
+    !message &&
+    images.length === 0 &&
+    files.length === 0 &&
+    uploadedImages.length === 0 &&
+    uploadedFiles.length === 0
+  ) {
     return new Response(
       JSON.stringify({ error: "Type a message or attach a file" }),
       {
@@ -250,15 +296,21 @@ export async function POST(request: Request, context: Ctx) {
 
   const displayMessage =
     message ||
-    (files.length
+    (files.length || uploadedFiles.length
       ? "Please review the attached file(s) and help with what I need."
       : "Please look at the attached image(s) and help with what you see.");
 
-  let savedImages;
-  let savedFiles;
+  let savedImages: ChatImage[];
+  let savedFiles: ChatFile[];
   try {
-    savedImages = await persistChatImages(project.workspacePath, images);
-    savedFiles = await persistChatFiles(project.workspacePath, files);
+    savedImages = [
+      ...(await persistChatImages(project.workspacePath, images)),
+      ...uploadedImages,
+    ];
+    savedFiles = [
+      ...(await persistChatFiles(project.workspacePath, files)),
+      ...uploadedFiles,
+    ];
   } catch (err) {
     return new Response(
       JSON.stringify({
@@ -269,6 +321,16 @@ export async function POST(request: Request, context: Ctx) {
         headers: { "Content-Type": "application/json" },
       },
     );
+  }
+
+  // Vision: load uploaded images from disk into SDK payloads (chat JSON stays small).
+  const visionImages = [...images];
+  for (const img of uploadedImages) {
+    const loaded = await readWorkspaceImageAsIncoming(
+      project.workspacePath,
+      img,
+    );
+    if (loaded) visionImages.push(loaded);
   }
 
   const creditCost = modelCreditCost(parsed.data.modelId);
@@ -312,7 +374,7 @@ export async function POST(request: Request, context: Ctx) {
   const run = await startChatRun({
     project,
     prompt,
-    images,
+    images: visionImages,
     savedImages,
     savedFiles,
     displayMessage,

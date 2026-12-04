@@ -130,12 +130,15 @@ export type PendingAttachment = {
   id: string;
   name: string;
   mimeType: string;
+  /** base64 without data: prefix — used for small image previews / legacy */
   data: string;
   kind: "image" | "file";
   previewUrl?: string;
   width?: number;
   height?: number;
   size?: number;
+  /** Original browser File — uploaded via multipart (avoids chat JSON 413) */
+  file?: File;
 };
 
 /** @deprecated use PendingAttachment */
@@ -185,14 +188,14 @@ function fileToBase64(file: File): Promise<string> {
 async function fileToPending(file: File): Promise<PendingAttachment> {
   const mimeType = file.type || "application/octet-stream";
   if (!isImageMime(mimeType)) {
-    const data = await fileToBase64(file);
     return {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       name: file.name || "file",
       mimeType,
-      data,
+      data: "",
       kind: "file",
       size: file.size,
+      file,
     };
   }
 
@@ -234,16 +237,31 @@ async function fileToPending(file: File): Promise<PendingAttachment> {
 
   const data = dataUrl.replace(/^data:[^;]+;base64,/, "");
 
+  // Prefer uploading compressed JPEG blob via multipart when we resized.
+  let uploadFile: File = file;
+  if (outMime === "image/jpeg" && dataUrl !== previewUrl) {
+    try {
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      uploadFile = new File([blob], file.name.replace(/\.\w+$/, ".jpg") || "image.jpg", {
+        type: "image/jpeg",
+      });
+    } catch {
+      uploadFile = file;
+    }
+  }
+
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name: file.name || "image",
+    name: uploadFile.name || "image",
     mimeType: outMime,
     data,
     kind: "image",
     previewUrl: dataUrl,
     width,
     height,
-    size: file.size,
+    size: uploadFile.size,
+    file: uploadFile,
   };
 }
 

@@ -827,6 +827,75 @@ export function StudioApp() {
     let runStarted = false;
 
     try {
+      // Upload binaries via multipart first — never put large base64 in chat JSON
+      // (that is what caused frequent HTTP 413 from Nginx).
+      cacheStream(projectId, { status: "uploading…" });
+      const uploaded: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        path: string;
+        kind: "image" | "file";
+        size?: number;
+        width?: number;
+        height?: number;
+      }> = [];
+
+      for (const item of [...images, ...files]) {
+        const body = new FormData();
+        if (item.file) {
+          body.append("file", item.file, item.name);
+        } else if (item.data) {
+          const bin = Uint8Array.from(atob(item.data), (c) => c.charCodeAt(0));
+          body.append(
+            "file",
+            new Blob([bin], { type: item.mimeType }),
+            item.name,
+          );
+        } else {
+          throw new Error(`Missing file data for ${item.name}`);
+        }
+        body.append("name", item.name);
+        body.append("mimeType", item.mimeType);
+        body.append("kind", item.kind);
+        if (item.width) body.append("width", String(item.width));
+        if (item.height) body.append("height", String(item.height));
+
+        const up = await fetch(`/api/projects/${projectId}/attachments`, {
+          method: "POST",
+          body,
+          signal: controller.signal,
+        });
+        const upData = (await up.json().catch(() => null)) as {
+          error?: string;
+          attachment?: {
+            id: string;
+            name: string;
+            mimeType: string;
+            path: string;
+            kind: "image" | "file";
+            size?: number;
+            width?: number;
+            height?: number;
+          };
+        } | null;
+        if (!up.ok || !upData?.attachment) {
+          throw new Error(
+            upData?.error ||
+              (up.status === 413
+                ? "Upload blocked by reverse proxy (HTTP 413). Set Nginx client_max_body_size 512m and reload."
+                : `Upload failed (${up.status})`),
+          );
+        }
+        uploaded.push(upData.attachment);
+        liveActivity = [
+          ...liveActivity,
+          `▶ uploaded ${upData.attachment.name} → ${upData.attachment.path}`,
+        ];
+        cacheStream(projectId, { activity: liveActivity, status: "uploading…" });
+      }
+
+      cacheStream(projectId, { status: "sending…" });
       const res = await fetch(`/api/projects/${projectId}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -835,18 +904,10 @@ export function StudioApp() {
           message: message ?? "",
           mode: options.mode,
           modelId: options.modelId,
-          images: images.map((image) => ({
-            name: image.name || "image",
-            mimeType: image.mimeType,
-            data: image.data,
-            width: image.width,
-            height: image.height,
-          })),
-          files: files.map((file) => ({
-            name: file.name || "file",
-            mimeType: file.mimeType,
-            data: file.data,
-          })),
+          // Prefer path refs from multipart upload (small JSON).
+          uploaded,
+          images: [],
+          files: [],
         }),
       });
 
