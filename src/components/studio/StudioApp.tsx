@@ -857,7 +857,7 @@ export function StudioApp() {
         const msg =
           data?.error ||
           (res.status === 413
-            ? "Message or attachment is too large for the server (HTTP 413). Remove big files/images, or raise Nginx client_max_body_size (see deploy/nginx-forge.conf)."
+            ? "Upload blocked by the reverse proxy (HTTP 413). On the server set Nginx client_max_body_size 512m and reload (see deploy/nginx-forge.conf)."
             : res.status === 401
               ? "Session expired — sign in again."
               : res.status === 402

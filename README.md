@@ -97,7 +97,7 @@ Put Nginx/Caddy in front with HTTPS if the box is on the public internet.
 **Nginx must allow large chat bodies + SSE** or Studio shows `Chat failed (413)`:
 
 ```nginx
-client_max_body_size 64m;
+client_max_body_size 512m;
 proxy_buffering off;
 proxy_read_timeout 3600s;
 ```

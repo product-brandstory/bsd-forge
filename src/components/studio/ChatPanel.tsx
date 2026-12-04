@@ -408,27 +408,8 @@ export function ChatPanel({
     if (!list.length) return;
     setAttachError(null);
     try {
-      const MAX_FILE = 12 * 1024 * 1024; // 12MB raw file
-      for (const file of list) {
-        if (file.size > MAX_FILE) {
-          throw new Error(
-            `${file.name} is too large (${Math.round(file.size / 1024 / 1024)}MB). Max 12MB per file.`,
-          );
-        }
-      }
       const next = await Promise.all(list.map(fileToPending));
-      const mergedPreview = [...attachments, ...next];
-      const approxBytes = mergedPreview.reduce(
-        (sum, a) => sum + Math.ceil((a.data?.length || 0) * 0.75),
-        0,
-      );
-      // Stay under reverse-proxy body limits (leave headroom for JSON)
-      if (approxBytes > 40 * 1024 * 1024) {
-        throw new Error(
-          "Attachments are too large together. Remove some files and try again.",
-        );
-      }
-      setAttachments(mergedPreview);
+      setAttachments((prev) => [...prev, ...next]);
     } catch (err) {
       setAttachError(err instanceof Error ? err.message : "Could not attach file");
     }
